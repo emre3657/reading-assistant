@@ -121,20 +121,22 @@ void main() {
     expect(find.text('Metin yaz veya yapıştır'), findsOneWidget);
   });
 
-  testWidgets('manual text actions stay disabled during listening', (
+  testWidgets('manual text actions request confirmation during listening', (
     tester,
   ) async {
-    await _show(tester, _Picker(), FakeSpeechService());
+    final speech = FakeSpeechService();
+    await _show(tester, _Picker(), speech);
     await _create(tester, 'Bir cümle.');
     await tapReadingControl(tester, 'Sesli oku');
     await tester.pumpAndSettle();
     for (final label in ['Temizle', 'Kapat']) {
-      expect(
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, label))
-            .onPressed,
-        isNull,
-      );
+      await tester.tap(find.widgetWithText(TextButton, label));
+      await tester.pumpAndSettle();
+      expect(find.text('Durdur ve devam et'), findsOneWidget);
+      expect(speech.isSpeaking, isTrue);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(speech.stopCalls, 0);
     }
     expect(tester.widget<TextField>(_field).controller!.text, 'Bir cümle.');
   });

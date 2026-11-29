@@ -40,6 +40,8 @@ Metinler cihazın TTS motoruyla Türkçe seslendirilir.
 
 Devam et, mevcut cümlenin başından okur. Okuma sırasında hız değiştirilirse aynı cümle yeni hızla yeniden başlar. İlk ekranda kaydetme veya Kayıtlarım'a geçiş ve kayıtlı sayfada düzenleme okumayı duraklatır; dönüşte Devam et ile sürdürülür. Değişen kayıtlı metin kaydedilirse eski okuma oturumu sona erer.
 
+İlk ekranda ve sayfa eklerken metni düzenlemek veya okumayla çakışan görsel işlemleri başlatmak için onay istenir; vazgeçildiğinde okuma devam eder.
+
 ### İçerikler ve sayfalar
 
 İçerikler yerleşik veya kullanıcı tarafından oluşturulan kategorilerle SQLite veritabanında saklanır. Her içerik birden fazla sıralı sayfa içerebilir.

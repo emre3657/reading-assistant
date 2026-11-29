@@ -95,6 +95,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   final _followKey = GlobalKey<SentenceFollowState>();
   final _followTextKey = GlobalKey();
   final _contentScrollController = ScrollController();
+  final _textFocus = FocusNode();
   final _guideGallery = GlobalKey();
   final _guideCamera = GlobalKey();
   final _guideManual = GlobalKey();
@@ -106,9 +107,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   int _scrollToken = 0;
   ListeningStatus _lastListeningStatus = ListeningStatus.idle;
 
-  OverlayEntry? _editLockNotice;
-  Timer? _editLockNoticeTimer;
-
+  bool _stopActionPending = false;
+  bool _stopActionStopping = false;
   bool _saveDialogOpen = false;
   bool _openingLibrary = false;
   bool _foreground = true;
@@ -141,7 +141,12 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       _openingLibrary ||
       _pickingBatch ||
       _openingBackup ||
-      _cropOpen;
+      _cropOpen ||
+      _stopActionStopping;
+
+  bool get _listeningTransitioning =>
+      _listening.status == ListeningStatus.starting ||
+      _listening.status == ListeningStatus.stopping;
 
   @override
   void initState() {
@@ -242,7 +247,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _hideEditLockNotice();
     _scrollToken++;
 
     _controller.removeListener(_onImportChanged);
@@ -254,6 +258,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     _preferences?.removeListener(_onPreferencesChanged);
     _ownedPreferences?.dispose();
     _contentScrollController.dispose();
+    _textFocus.dispose();
 
     _listening.removeListener(_onListeningChanged);
     _listening.dispose();
@@ -271,7 +276,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         state == AppLifecycleState.detached) {
       _foreground = false;
       _lifecycleToken++;
-      _hideEditLockNotice();
       _listening.stop();
     }
   }
@@ -287,74 +291,65 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         ..showSnackBar(SnackBar(content: Text(_listening.message!)));
     }
     _lastListeningStatus = status;
+  }
+
+  Future<void> _afterListeningConfirmation({
+    required String title,
+    required String content,
+    String confirmLabel = 'Durdur ve devam et',
+    required FutureOr<void> Function() action,
+  }) async {
+    if (_stopActionPending || _pageLocked || _listeningTransitioning) return;
     if (!_listening.isActive) {
-      _hideEditLockNotice();
+      await action();
+      return;
     }
-  }
-
-  void _hideEditLockNotice() {
-    _editLockNoticeTimer?.cancel();
-    _editLockNoticeTimer = null;
-
-    final notice = _editLockNotice;
-    _editLockNotice = null;
-
-    if (notice != null) {
-      notice.remove();
-      notice.dispose();
-    }
-  }
-
-  void _showEditLockNotice() {
-    if (!mounted || !_listening.isActive) return;
-
-    // Repeated taps extend the notice instead of stacking messages.
-    _editLockNoticeTimer?.cancel();
-
-    if (_editLockNotice == null) {
-      final overlay = Overlay.of(context);
-      final colorScheme = Theme.of(context).colorScheme;
-
-      _editLockNotice = OverlayEntry(
-        builder: (overlayContext) => Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: SafeArea(
-            bottom: false,
-            minimum: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: IgnorePointer(
-              child: Semantics(
-                liveRegion: true,
-                child: Material(
-                  elevation: 6,
-                  borderRadius: BorderRadius.circular(12),
-                  color: colorScheme.inverseSurface,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    child: Text(
-                      'Metni düzenlemek için okumayı durdur.',
-                      style: TextStyle(color: colorScheme.onInverseSurface),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+    _stopActionPending = true;
+    final token = _lifecycleToken;
+    try {
+      final confirmed = await _confirm(
+        title: title,
+        content: content,
+        confirmLabel: confirmLabel,
       );
-
-      overlay.insert(_editLockNotice!);
+      if (!mounted || !confirmed || !_foreground || token != _lifecycleToken) {
+        return;
+      }
+      if (_listening.isActive) {
+        if (!_listening.canStop) return;
+        setState(() => _stopActionStopping = true);
+        await _listening.stop();
+        if (!mounted || !_foreground || token != _lifecycleToken) return;
+        if (_listening.status == ListeningStatus.failed) return;
+        if (_listening.isActive) return;
+      } else if (_listening.status == ListeningStatus.failed) {
+        return;
+      }
+      if (_controller.isBusy) return;
+      if (_stopActionStopping) setState(() => _stopActionStopping = false);
+      await action();
+    } finally {
+      _stopActionPending = false;
+      if (mounted && _stopActionStopping) {
+        setState(() => _stopActionStopping = false);
+      }
     }
-
-    _editLockNoticeTimer = Timer(
-      const Duration(seconds: 3),
-      _hideEditLockNotice,
-    );
   }
+
+  Future<void> _editText() => _afterListeningConfirmation(
+    title: 'Metin düzenlensin mi?',
+    content: 'Metni düzenlemek için sesli okuma durdurulacak.',
+    confirmLabel: 'Durdur ve düzenle',
+    action: () async {
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted &&
+          !_pageLocked &&
+          !_controller.isBusy &&
+          !_listening.isActive) {
+        _textFocus.requestFocus();
+      }
+    },
+  );
 
   Future<void> _selectImage({bool camera = false}) async {
     if (_listening.isActive) return;
@@ -1176,7 +1171,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   }
 
   Widget _buildListeningPanel(BuildContext context) {
-    if (_pageLocked) return const SizedBox.shrink();
+    if (_pageLocked && !_stopActionStopping) return const SizedBox.shrink();
     final hasText = _controller.textController.text.trim().isNotEmpty;
 
     if (!hasText) return const SizedBox.shrink();
@@ -1186,19 +1181,22 @@ class _ImageImportScreenState extends State<ImageImportScreen>
 
     return _AnimatedPanel(
       visible: visible,
-      child: SafeArea(
-        top: false,
-        child: ListeningSurface(
-          child: CompactListeningControls(
-            key: const ValueKey('listening-panel'),
-            startButtonKey: _guideListen,
-            listening: _listening,
-            canStart:
-                !_listening.isActive &&
-                !_controller.isBusy &&
-                (_preferences?.ready ?? false),
-            onStart: _startListening,
-            onStop: () => unawaited(_listening.stop()),
+      child: AbsorbPointer(
+        absorbing: _stopActionStopping,
+        child: SafeArea(
+          top: false,
+          child: ListeningSurface(
+            child: CompactListeningControls(
+              key: const ValueKey('listening-panel'),
+              startButtonKey: _guideListen,
+              listening: _listening,
+              canStart:
+                  !_listening.isActive &&
+                  !_controller.isBusy &&
+                  (_preferences?.ready ?? false),
+              onStart: _startListening,
+              onStop: () => unawaited(_listening.stop()),
+            ),
           ),
         ),
       ),
@@ -1213,6 +1211,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     final errorMessage = controller.errorMessage;
     final infoMessage = controller.infoMessage;
     final listeningActive = _listening.isActive;
+    final listeningTransitioning = _listeningTransitioning;
     final isHome =
         !widget.returnText && !_addingPage && widget.batchController == null;
     final media = MediaQuery.of(context);
@@ -1298,10 +1297,15 @@ class _ImageImportScreenState extends State<ImageImportScreen>
               onPressed:
                   _pageLocked ||
                       controller.isBusy ||
-                      listeningActive ||
+                      listeningTransitioning ||
                       controller.textController.text.trim().isEmpty
                   ? null
-                  : _saveDocument,
+                  : () => _afterListeningConfirmation(
+                      title: 'Sayfa kaydedilsin mi?',
+                      content:
+                          'Sayfayı kaydetmek için sesli okuma durdurulacak.',
+                      action: _saveDocument,
+                    ),
               child: Text(_pageSaving ? 'Kaydediliyor…' : 'Kaydet'),
             )
           else if (widget.returnText)
@@ -1309,10 +1313,14 @@ class _ImageImportScreenState extends State<ImageImportScreen>
               key: const ValueKey('use-ocr-text'),
               onPressed:
                   controller.isBusy ||
-                      listeningActive ||
+                      listeningTransitioning ||
                       controller.textController.text.trim().isEmpty
                   ? null
-                  : _saveDocument,
+                  : () => _afterListeningConfirmation(
+                      title: 'Metin kullanılsın mı?',
+                      content: 'Metni kullanmak için sesli okuma durdurulacak.',
+                      action: _saveDocument,
+                    ),
               child: const Text('Metni kullan'),
             )
           else
@@ -1502,23 +1510,35 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           runSpacing: 8,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: listeningActive || _pageLocked
+                              onPressed: listeningTransitioning || _pageLocked
                                   ? null
-                                  : _cropImage,
+                                  : () => _afterListeningConfirmation(
+                                      title: 'Görsel kırpılsın mı?',
+                                      content: 'Kırpmaya geçmek için sesli okuma durdurulacak.',
+                                      action: _cropImage,
+                                    ),
                               icon: const Icon(Icons.crop),
                               label: const Text('Kırp'),
                             ),
                             OutlinedButton.icon(
-                              onPressed: listeningActive
+                              onPressed: listeningTransitioning
                                   ? null
-                                  : () => controller.rotate(3),
+                                  : () => _afterListeningConfirmation(
+                                      title: 'Görsel sola döndürülsün mü?',
+                                      content: 'Görseli döndürmek için sesli okuma durdurulacak.',
+                                      action: () => controller.rotate(3),
+                                    ),
                               icon: const Icon(Icons.rotate_left),
                               label: const Text('Sola döndür'),
                             ),
                             OutlinedButton.icon(
-                              onPressed: listeningActive
+                              onPressed: listeningTransitioning
                                   ? null
-                                  : () => controller.rotate(1),
+                                  : () => _afterListeningConfirmation(
+                                      title: 'Görsel sağa döndürülsün mü?',
+                                      content: 'Görseli döndürmek için sesli okuma durdurulacak.',
+                                      action: () => controller.rotate(1),
+                                    ),
                               icon: const Icon(Icons.rotate_right),
                               label: const Text('Sağa döndür'),
                             ),
@@ -1538,23 +1558,39 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                         ],
                         const SizedBox(height: 16),
                         FilledButton.icon(
-                          onPressed: listeningActive ? null : _extractText,
+                          onPressed: listeningTransitioning
+                              ? null
+                              : () => _afterListeningConfirmation(
+                                  title: 'Metin çıkarılsın mı?',
+                                  content: 'Görselden metin çıkarmak için sesli okuma durdurulacak.',
+                                  action: _extractText,
+                                ),
                           icon: const Icon(Icons.text_snippet),
                           label: const Text('Metni çıkar'),
                         ),
                         ...[
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
-                            onPressed: listeningActive
+                            onPressed: listeningTransitioning
                                 ? null
-                                : () => _selectImage(),
+                                : () => _afterListeningConfirmation(
+                                    title: 'Görsel değiştirilsin mi?',
+                                    content: 'Görseli değiştirmek için sesli okuma durdurulacak.',
+                                    action: _selectImage,
+                                  ),
                             icon: const Icon(Icons.photo_library),
                             label: const Text('Görseli değiştir'),
                           ),
                           if (widget.batchController == null) ...[
                             const SizedBox(height: 8),
                             OutlinedButton.icon(
-                              onPressed: listeningActive ? null : _removeImage,
+                              onPressed: listeningTransitioning
+                                  ? null
+                                  : () => _afterListeningConfirmation(
+                                      title: 'Görsel kaldırılsın mı?',
+                                      content: 'Görseli kaldırmak için sesli okuma durdurulacak.',
+                                      action: _removeImage,
+                                    ),
                               icon: const Icon(Icons.delete_outline),
                               label: const Text('Görseli kaldır'),
                             ),
@@ -1565,12 +1601,17 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           key: _guideGallery,
                           child: FilledButton.icon(
                             key: const ValueKey('pick-multiple'),
-                            onPressed: listeningActive
+                            onPressed: listeningTransitioning
                                 ? null
-                                : (widget.returnText ||
-                                          widget.batchController != null
-                                      ? () => _selectImage()
-                                      : _selectMultipleImages),
+                                : () => _afterListeningConfirmation(
+                                    title: 'Görsel seçilsin mi?',
+                                    content: 'Görsel seçmek için sesli okuma durdurulacak.',
+                                    action:
+                                        (widget.returnText ||
+                                            widget.batchController != null
+                                        ? () => _selectImage()
+                                        : _selectMultipleImages),
+                                  ),
                             icon: const Icon(Icons.photo_library),
                             label: const Text('Galeriden görsel seç'),
                           ),
@@ -1582,9 +1623,13 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
                             key: const ValueKey('add-draft-pages'),
-                            onPressed: listeningActive || _pickingBatch
+                            onPressed: listeningTransitioning || _pickingBatch
                                 ? null
-                                : _addPages,
+                                : () => _afterListeningConfirmation(
+                                    title: 'Sayfa eklensin mi?',
+                                    content: 'Sayfa eklemek için sesli okuma durdurulacak.',
+                                    action: _addPages,
+                                  ),
                             icon: const Icon(
                               Icons.add_photo_alternate_outlined,
                             ),
@@ -1594,9 +1639,13 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
                           key: _guideCamera,
-                          onPressed: listeningActive
+                          onPressed: listeningTransitioning
                               ? null
-                              : () => _selectImage(camera: true),
+                              : () => _afterListeningConfirmation(
+                                  title: 'Fotoğraf çekilsin mi?',
+                                  content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
+                                  action: () => _selectImage(camera: true),
+                                ),
                           icon: const Icon(Icons.camera_alt_outlined),
                           label: const Text('Fotoğraf çek'),
                         ),
@@ -1633,9 +1682,14 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           'tahmin eder.',
                         ),
                         value: controller.joinLines,
-                        onChanged: controller.isPicking || listeningActive
+                        onChanged:
+                            controller.isPicking || listeningTransitioning
                             ? null
-                            : _setJoinLines,
+                            : (value) => _afterListeningConfirmation(
+                                title: 'Satır ayarı değiştirilsin mi?',
+                                content: 'Satır ayarını değiştirmek için sesli okuma durdurulacak.',
+                                action: () => _setJoinLines(value),
+                              ),
                       ),
                     ],
                     if (controller.hasRecognizedText || _manualEntry) ...[
@@ -1661,10 +1715,14 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                               TextButton(
                                 onPressed:
                                     controller.isBusy ||
-                                        listeningActive ||
+                                        listeningTransitioning ||
                                         _pageLocked
                                     ? null
-                                    : _clearText,
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Metin temizlensin mi?',
+                                        content: 'Metni temizlemek için sesli okuma durdurulacak.',
+                                        action: _clearText,
+                                      ),
                                 child: const Text('Temizle'),
                               ),
                             if (_manualEntry &&
@@ -1673,10 +1731,14 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                               TextButton(
                                 onPressed:
                                     controller.isBusy ||
-                                        listeningActive ||
+                                        listeningTransitioning ||
                                         _pageLocked
                                     ? null
-                                    : () => _clearText(close: true),
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Metin alanı kapatılsın mı?',
+                                        content: 'Metin alanını kapatmak için sesli okuma durdurulacak.',
+                                        action: () => _clearText(close: true),
+                                      ),
                                 child: const Text('Kapat'),
                               ),
                           ],
@@ -1698,14 +1760,18 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                         view: _preferences!.pageView,
                         child: Semantics(
                           label: listeningActive
-                              ? 'Metin, düzenleme kilitli. '
-                                    'Düzenlemek için okumayı durdur'
+                              ? 'Metin, düzenlemek için dokun'
                               : (controller.hasRecognizedText
                                     ? 'Çıkarılan metin'
                                     : 'Metin'),
                           child: GestureDetector(
                             behavior: HitTestBehavior.translucent,
-                            onTap: listeningActive ? _showEditLockNotice : null,
+                            onTap:
+                                listeningActive &&
+                                    !listeningTransitioning &&
+                                    !controller.isBusy
+                                ? _editText
+                                : null,
                             child: KeyedSubtree(
                               key: _guideText,
                               child: KeyedSubtree(
@@ -1717,6 +1783,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                                         : 'import-text',
                                   ),
                                   controller: controller.textController,
+                                  focusNode: _textFocus,
                                   style: readingInputTextStyle(
                                     context,
                                     _preferences!.textSize,
@@ -1769,7 +1836,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
 class _EditLockIcon extends StatelessWidget {
   const _EditLockIcon();
 
-  static const message = 'Düzenlemek için okumayı durdur';
+  static const message = 'Düzenlemek için metne dokun';
 
   @override
   Widget build(BuildContext context) {

@@ -7,6 +7,7 @@ import 'package:reading_assistant/app.dart';
 import 'package:reading_assistant/features/listening/services/speech_service.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/save_document_dialog.dart';
+import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 
 import '../image_import/test_doubles.dart';
 import 'fake_preferences_store.dart';
@@ -87,6 +88,7 @@ Future<FakeSpeechService> _openWithText(
   String text = 'Okunacak metin.',
   FakeSpeechService? speech,
   FakePreferencesStore? store,
+  FakeImagePickerService? picker,
 }) async {
   speech ??= FakeSpeechService();
   tester.view.physicalSize = const Size(800, 2400);
@@ -95,9 +97,9 @@ Future<FakeSpeechService> _openWithText(
   await tester.pumpWidget(
     ReadingAssistantApp(
       store: store ?? FakePreferencesStore(),
-      pickerService: FakeImagePickerService(
-        onPick: () async => XFile('/tmp/a.jpg'),
-      ),
+      pickerService:
+          picker ??
+          FakeImagePickerService(onPick: () async => XFile('/tmp/a.jpg')),
       textRecognitionService: FakeTextRecognitionService((_) async => text),
       previewImageBuilder: (file) => ControlledImageProvider(),
       speechService: speech,
@@ -113,6 +115,294 @@ Future<FakeSpeechService> _openWithText(
 }
 
 void main() {
+  for (final paused in [false, true]) {
+    testWidgets(
+      'edit confirmation cancellation preserves ${paused ? 'paused' : 'active'} reading',
+      (tester) async {
+        final speech = await _openWithText(tester, text: 'Bir. İki.');
+        await tapReadingControl(tester, 'Sesli oku');
+        await tester.pumpAndSettle();
+        if (paused) {
+          await tapReadingControl(tester, 'Duraklat');
+          await tester.pumpAndSettle();
+        }
+        final stops = speech.stopCalls;
+        final spoken = List<String>.of(speech.spoken);
+        await tester.tap(_fieldFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('Metin düzenlensin mi?'), findsOneWidget);
+        expect(
+          find.text('Metni düzenlemek için sesli okuma durdurulacak.'),
+          findsOneWidget,
+        );
+        expect(speech.stopCalls, stops);
+        expect(speech.isSpeaking, !paused);
+        expect(tester.testTextInput.isVisible, isFalse);
+        await tester.tap(find.text('Vazgeç'));
+        await tester.pumpAndSettle();
+        expect(speech.stopCalls, stops);
+        expect(speech.spoken, spoken);
+        expect(speech.isSpeaking, !paused);
+        expect(
+          tester.widget<TextField>(_fieldFinder).controller!.text,
+          'Bir. İki.',
+        );
+      },
+    );
+  }
+
+  testWidgets('editing waits for stop before focusing and opening keyboard', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    final gate = speech.transitionStopGate = Completer<void>();
+    await tester.tap(_fieldFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve düzenle'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(speech.stopCalls, 1);
+    expect(find.byKey(const ValueKey('listening-panel')), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.widget<TextField>(_fieldFinder).readOnly, isTrue);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(_fieldFinder).readOnly, isFalse);
+    expect(
+      tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .widget
+          .focusNode
+          .hasFocus,
+      isTrue,
+    );
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('rotation waits for stop and runs exactly once', (tester) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    final gate = speech.transitionStopGate = Completer<void>();
+    await tester.tap(find.text('Sola döndür'));
+    await tester.pumpAndSettle();
+    expect(find.text('Görsel sola döndürülsün mü?'), findsOneWidget);
+    expect(speech.isSpeaking, isTrue);
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('270° döndürüldü'), findsNothing);
+    expect(speech.stopCalls, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('270° döndürüldü'), findsOneWidget);
+    expect(speech.stopCalls, 1);
+  });
+
+  testWidgets('rapid taps open only one confirmation', (tester) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sola döndür'));
+    await tester.tap(find.text('Sola döndür'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Görsel sola döndürülsün mü?'), findsOneWidget);
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pumpAndSettle();
+    expect(speech.stopCalls, 1);
+    expect(find.textContaining('270° döndürüldü'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('removing an image still confirms edited text loss', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    await tester.enterText(_fieldFinder, 'Düzenlenmiş metin.');
+    tester.testTextInput.hide();
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Görseli kaldır'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pumpAndSettle();
+    expect(speech.stopCalls, 1);
+    expect(find.text('Düzenlediğin metin silinsin mi?'), findsOneWidget);
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+    expect(find.text('Görseli kaldır'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(_fieldFinder).controller!.text,
+      'Düzenlenmiş metin.',
+    );
+  });
+
+  testWidgets('stop failure reports error and does not rotate', (tester) async {
+    final speech = await _openWithText(
+      tester,
+      speech: FakeSpeechService(stopError: StateError('stop')),
+    );
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sola döndür'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Okuma durdurulamadı.'), findsOneWidget);
+    expect(find.textContaining('döndürüldü'), findsNothing);
+    expect(speech.stopCalls, 1);
+  });
+
+  testWidgets('completion while confirmation is open still performs action', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sağa döndür'));
+    await tester.pumpAndSettle();
+    speech.finishCurrent();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('90° döndürüldü'), findsOneWidget);
+    expect(speech.stopCalls, 0);
+  });
+
+  testWidgets('back and outside dismissal do not interrupt reading', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(_fieldFinder);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(speech.isSpeaking, isTrue);
+    expect(speech.stopCalls, 0);
+    await tester.tap(_fieldFinder);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Metin düzenlensin mi?'), findsNothing);
+    expect(speech.isSpeaking, isTrue);
+    expect(speech.stopCalls, 0);
+  });
+
+  testWidgets('image replacement opens the picker once after stop completes', (
+    tester,
+  ) async {
+    var picks = 0;
+    final speech = await _openWithText(
+      tester,
+      picker: FakeImagePickerService(
+        onPick: () async {
+          picks++;
+          return picks == 1 ? XFile('/tmp/a.jpg') : null;
+        },
+      ),
+    );
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    final gate = speech.transitionStopGate = Completer<void>();
+    await tester.tap(find.text('Görseli değiştir'));
+    await tester.pumpAndSettle();
+    expect(picks, 1);
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(picks, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(picks, 2);
+    expect(speech.stopCalls, 1);
+    expect(
+      tester.widget<TextField>(_fieldFinder).controller!.text,
+      'Okunacak metin.',
+    );
+  });
+
+  testWidgets('closing screen during pending stop does not execute action', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    final gate = speech.transitionStopGate = Completer<void>();
+    await tester.tap(find.text('Sola döndür'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('new page editor asks before editing during reading', (
+    tester,
+  ) async {
+    final speech = FakeSpeechService();
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImageImportScreen(
+          store: FakePreferencesStore(),
+          pickerService: FakeImagePickerService(
+            onPick: () async => XFile('/tmp/a.jpg'),
+          ),
+          textRecognitionService: FakeTextRecognitionService(
+            (_) async => 'Sayfa metni.',
+          ),
+          previewImageBuilder: (_) => ControlledImageProvider(),
+          speechService: speech,
+          onSavePage: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Galeriden görsel seç'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Metni çıkar'));
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('new-page-text')));
+    await tester.pumpAndSettle();
+    expect(find.text('Metin düzenlensin mi?'), findsOneWidget);
+    expect(speech.isSpeaking, isTrue);
+    await tester.tap(find.text('Durdur ve düzenle'));
+    await tester.pumpAndSettle();
+    expect(speech.stopCalls, 1);
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('confirmation fits a narrow landscape with large text', (
+    tester,
+  ) async {
+    final speech = await _openWithText(tester);
+    tester.view.physicalSize = const Size(640, 320);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_fieldFinder);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getTopLeft(_fieldFinder) + const Offset(30, 20));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Durdur ve düzenle'));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Metin düzenlensin mi?'), findsOneWidget);
+    expect(speech.isSpeaking, isTrue);
+  });
+
   for (final initiallyPaused in [false, true]) {
     testWidgets(
       'home save and library preserve ${initiallyPaused ? 'paused' : 'active'} reading position',
@@ -267,9 +557,7 @@ void main() {
     expect(find.text('Okunuyor…'), findsNothing);
   });
 
-  testWidgets('blocks editing and image actions while reading; stop works', (
-    tester,
-  ) async {
+  testWidgets('offers image actions while reading; stop works', (tester) async {
     final speech = await _openWithText(tester);
     await tapReadingControl(tester, 'Sesli oku');
     await tester.pump();
@@ -290,11 +578,11 @@ void main() {
       'Sola döndür',
       'Sağa döndür',
     ]) {
-      expect(_enabled(tester, label), isFalse, reason: label);
+      expect(_enabled(tester, label), isTrue, reason: label);
     }
     expect(
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
-      isNull,
+      isNotNull,
     );
 
     await tapReadingControl(tester, 'Durdur');
@@ -391,7 +679,7 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await _openWithText(tester);
-    const message = 'Düzenlemek için okumayı durdur';
+    const message = 'Düzenlemek için metne dokun';
     final lock = find.byIcon(Icons.lock_outline);
     expect(lock, findsNothing);
 
@@ -450,14 +738,17 @@ void main() {
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
     // Touching the locked field neither focuses it nor stops the reading.
     await tester.tap(_fieldFinder);
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(editable.widget.focusNode.hasFocus, isFalse);
+    expect(find.text('Metin düzenlensin mi?'), findsOneWidget);
     expect(
       find.byTooltip('Duraklat').evaluate().isNotEmpty ||
           find.byTooltip('Devam et').evaluate().isNotEmpty,
       isTrue,
     );
 
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
     await endSession();
     expect(editable.widget.focusNode.hasFocus, isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
@@ -506,10 +797,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.tap(_fieldFinder);
-    await tester.pump();
+    await tester.pumpAndSettle();
     speech.finishCurrent();
     await tester.pump();
     await tester.pump();
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
     expect(editable.widget.focusNode.hasFocus, isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
@@ -573,7 +866,7 @@ void main() {
     expect(find.byTooltip(_readLabel), findsNothing);
     expect(tester.widget<TextField>(_fieldFinder).readOnly, isTrue);
     for (final label in ['Metni çıkar', 'Görseli değiştir', 'Görseli kaldır']) {
-      expect(_enabled(tester, label), isFalse, reason: label);
+      expect(_enabled(tester, label), isTrue, reason: label);
     }
 
     await tapReadingControl(tester, 'Başa dön');
