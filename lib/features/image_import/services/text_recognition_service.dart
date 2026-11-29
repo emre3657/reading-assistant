@@ -1,21 +1,26 @@
-import 'dart:ui' show Rect;
-
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 import 'ocr_result.dart';
 
-/// Wraps on-device ML Kit text recognition (Latin script) so screens and tests
-/// do not touch the platform plugin directly.
+/// Wraps on-device text recognition so screens and tests do not touch platform
+/// APIs directly.
 class TextRecognitionService {
   const TextRecognitionService();
 
+  static const _androidChannel = MethodChannel(
+    'com.emreekincidev.reading_assistant/paddle_ocr',
+  );
+
   /// Recognizes text in the image file at [imagePath].
   ///
-  /// The file is read as is; it is never resized or modified. The recognizer
-  /// is closed only after native processing has finished. Lines keep the
-  /// native reading order; they are never re-sorted by position.
+  /// The source file is never modified. Lines keep the native reading order.
   Future<OcrResult> recognizeText(String imagePath) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return _recognizeAndroid(imagePath);
+    }
+
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     var processingFailed = false;
     try {
@@ -35,6 +40,54 @@ class TextRecognitionService {
         if (!processingFailed) rethrow;
       }
     }
+  }
+
+  Future<OcrResult> _recognizeAndroid(String imagePath) async {
+    final response = await _androidChannel.invokeListMethod<Object?>(
+      'recognize',
+      {'path': imagePath},
+    );
+    if (response == null) {
+      throw const FormatException('OCR sonucu eksik.');
+    }
+    final lines = <OcrLine>[];
+    for (final item in response) {
+      if (item is! Map ||
+          item['text'] is! String ||
+          item['left'] is! num ||
+          item['top'] is! num ||
+          item['right'] is! num ||
+          item['bottom'] is! num) {
+        throw const FormatException('OCR satır bilgisi geçersiz.');
+      }
+      final text = item['text'] as String;
+      final left = (item['left'] as num).toDouble();
+      final top = (item['top'] as num).toDouble();
+      final right = (item['right'] as num).toDouble();
+      final bottom = (item['bottom'] as num).toDouble();
+      if (text.isEmpty ||
+          !left.isFinite ||
+          !top.isFinite ||
+          !right.isFinite ||
+          !bottom.isFinite ||
+          left < 0 ||
+          top < 0 ||
+          right <= left ||
+          bottom <= top) {
+        throw const FormatException('OCR satır bilgisi geçersiz.');
+      }
+      lines.add(
+        OcrLine(
+          text: text,
+          blockIndex: 0,
+          left: left,
+          top: top,
+          right: right,
+          bottom: bottom,
+        ),
+      );
+    }
+    return OcrResult(lines.map((line) => line.text).join('\n'), lines: lines);
   }
 
   OcrResult _toOcrResult(RecognizedText result) {

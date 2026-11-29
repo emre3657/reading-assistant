@@ -1,0 +1,18 @@
+PaddleOCR Android SDK sources: PaddlePaddle/PaddleOCR, revision
+dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf, Apache-2.0.
+The PaddleOCR wrapper and unused result and OpenCV initialization files are
+omitted; the remaining SDK sources retain their original copyright notices.
+
+PP-OCRv5_mobile_det:
+https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d
+det.onnx SHA-256: a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d
+
+latin_PP-OCRv5_mobile_rec:
+https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/tree/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f
+latin.onnx SHA-256: 7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498
+latin.yml SHA-256: 0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84
+Both model repositories identify their license as Apache-2.0.
+
+ONNX Runtime 1.21.1: MIT; see LICENSE-ONNXRuntime and NOTICE-ONNXRuntime.txt.
+OpenCV 4.10.0: Apache-2.0; see LICENSE-OpenCV and opencv-third-party/.
+AndroidX ExifInterface 1.4.2: Apache-2.0.

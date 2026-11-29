@@ -13,7 +13,7 @@ class OcrLine {
 
   final String text;
 
-  /// Index of the native OCR block the line belongs to (reading order).
+  /// Index of the OCR block in reading order. Android uses one synthetic block.
   final int blockIndex;
   final double left;
   final double top;

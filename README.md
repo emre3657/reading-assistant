@@ -16,13 +16,15 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 - Kamerayla fotoğraf çekip aynı önizleme ve metin çıkarma akışında kullanma.
 - Görseli sola veya sağa 90° döndürme.
 - OCR öncesinde dört köşesi düzenlenebilen ve içinden sürüklenerek taşınabilen manuel kırpma ve perspektif düzeltme; mevcut metin varsa uygulamadan önce onay isteme. Bu işlem kitap kıvrımını düzeltmez.
-- Latin karakter modeliyle cihaz üzerinde metin çıkarma.
+- Android'de PaddleOCR Latin modeli, iOS'ta ML Kit Latin modeliyle cihaz üzerinde metin çıkarma.
 - Görsel kullanmadan metin yazma veya yapıştırma.
 - Metni onayla temizleme; yazma alanını temizleyerek kapatma.
 - Metni elle düzeltme ve düzenlenmiş metni değiştiren işlemlerden önce onay isteme.
 - Başarılı OCR sonrasında metin biçimlendirme bölümüne otomatik kaydırma.
 
 “Satırları birleştir” seçeneği basılı satır sonlarını birleştirir; paragraf, başlık ve satır sonunda tireyle bölünmüş kelimeleri tahmin eder. Yeni görsel taslaklarında varsayılan olarak açıktır ve OCR öncesinde veya sırasında değiştirilebilir. Kapatıldığında oturumdaki ham OCR sonucu geri gelir; elle düzenleme varsa önce onay istenir.
+
+Android'de PaddleOCR satır kutuları tek bir yapay blok olarak aktarılır; bu nedenle başlık tahmini ML Kit'ten farklı olabilir. OCR sonuçları ve hızı görsele ve cihaza göre değişir.
 
 ### Sesli okuma
 
@@ -82,7 +84,7 @@ Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarke
 - Fotoğraflar kayıtlı içeriğin parçası olarak saklanmaz; kullanıcının galerisindeki orijinaller silinmez.
 - Ham OCR ve yerleşim bilgisi yalnızca mevcut oturumda tutulur. Veritabanına görünen metin kaydedilir.
 
-Android OCR modeli uygulamayla paketlenir; ilk kullanımda model indirmek gerekmez. Android **release** derlemesinde `INTERNET` izni kaldırılmıştır ve bu yapılandırmayla OCR emülatörde doğrulanmıştır. Debug/profile sürümleri geliştirme için internet izni taşıyabilir.
+Android PaddleOCR modelleri uygulamayla paketlenir; ilk kullanımda model indirmek gerekmez. Model ve bağımlılık lisansları uygulamanın Android varlıklarında bulunur. Android **release** derlemesinde `INTERNET` izni kaldırılmıştır. Debug/profile sürümleri geliştirme için internet izni taşıyabilir.
 
 ML Kit telemetri bileşenleri içerir. Release internet izninin kaldırılması, bu bileşenlerin SDK içinde kapatılması anlamına gelmez.
 
