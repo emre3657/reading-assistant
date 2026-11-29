@@ -114,6 +114,27 @@ class _CropScreenState extends State<CropScreen> {
     if (next.isValid) setState(() => _quad = next);
   }
 
+  void _moveSelection(Offset delta, Size size) {
+    final points = _quad.points;
+    final minX = points.map((point) => point.dx).reduce(math.min);
+    final maxX = points.map((point) => point.dx).reduce(math.max);
+    final minY = points.map((point) => point.dy).reduce(math.min);
+    final maxY = points.map((point) => point.dy).reduce(math.max);
+    final movement = Offset(
+      (delta.dx / size.width).clamp(-minX, 1 - maxX),
+      (delta.dy / size.height).clamp(-minY, 1 - maxY),
+    );
+    if (movement == Offset.zero) return;
+    setState(() {
+      _quad = CropQuad(
+        _quad.topLeft + movement,
+        _quad.topRight + movement,
+        _quad.bottomRight + movement,
+        _quad.bottomLeft + movement,
+      );
+    });
+  }
+
   void _setPointer(Offset global) {
     final box = _editorKey.currentContext?.findRenderObject() as RenderBox?;
     if (box != null) _pointer = box.globalToLocal(global);
@@ -305,16 +326,38 @@ class _CropScreenState extends State<CropScreen> {
                 top: origin.dy,
                 width: size.width,
                 height: size.height,
-                child: GestureDetector(
-                  // Keep the image fixed when the surrounding page can scroll.
-                  onVerticalDragUpdate: (_) {},
-                  onHorizontalDragUpdate: (_) {},
-                  child: RotatedBox(
-                    quarterTurns: widget.quarterTurns,
-                    child: Image(
-                      image: _preview,
-                      fit: BoxFit.fill,
-                      semanticLabel: 'Kırpılacak görsel',
+                child: Listener(
+                  onPointerDown: (event) {
+                    if (_dragPointer == null &&
+                        _selectionPath(
+                          _quad,
+                          size,
+                        ).contains(event.localPosition)) {
+                      _dragPointer = event.pointer;
+                    }
+                  },
+                  onPointerMove: (event) {
+                    if (_dragPointer == event.pointer) {
+                      _moveSelection(event.delta, size);
+                    }
+                  },
+                  onPointerUp: (event) {
+                    if (_dragPointer == event.pointer) _dragPointer = null;
+                  },
+                  onPointerCancel: (event) {
+                    if (_dragPointer == event.pointer) _dragPointer = null;
+                  },
+                  child: GestureDetector(
+                    // Keep the image fixed when the surrounding page can scroll.
+                    onVerticalDragUpdate: (_) {},
+                    onHorizontalDragUpdate: (_) {},
+                    child: RotatedBox(
+                      quarterTurns: widget.quarterTurns,
+                      child: Image(
+                        image: _preview,
+                        fit: BoxFit.fill,
+                        semanticLabel: 'Kırpılacak görsel',
+                      ),
                     ),
                   ),
                 ),
@@ -376,6 +419,17 @@ class _CropScreenState extends State<CropScreen> {
   );
 }
 
+Path _selectionPath(CropQuad quad, Size size) {
+  final points = quad.points
+      .map((point) => Offset(point.dx * size.width, point.dy * size.height))
+      .toList();
+  final path = Path()..moveTo(points.first.dx, points.first.dy);
+  for (final point in points.skip(1)) {
+    path.lineTo(point.dx, point.dy);
+  }
+  return path..close();
+}
+
 class _CropOverlay extends CustomPainter {
   _CropOverlay(this.quad, this.color);
   final CropQuad quad;
@@ -383,14 +437,7 @@ class _CropOverlay extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final points = quad.points
-        .map((p) => Offset(p.dx * size.width, p.dy * size.height))
-        .toList();
-    final selected = Path()..moveTo(points.first.dx, points.first.dy);
-    for (final point in points.skip(1)) {
-      selected.lineTo(point.dx, point.dy);
-    }
-    selected.close();
+    final selected = _selectionPath(quad, size);
     final path = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(Offset.zero & size)

@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:reading_assistant/features/image_import/presentation/crop_screen.dart';
 import 'package:reading_assistant/features/image_import/services/crop_geometry.dart';
+import 'package:reading_assistant/features/image_import/services/image_crop_service.dart';
 
 void main() {
   final image = MemoryImage(img.encodePng(img.Image(width: 80, height: 40)));
@@ -48,6 +51,190 @@ void main() {
     await tester.tap(find.text('Aç'));
     await loadImage(tester);
   }
+
+  Finder mainImage() => find.byWidgetPredicate(
+    (widget) => widget is Image && widget.semanticLabel == 'Kırpılacak görsel',
+  );
+
+  List<Finder> handles() =>
+      List.generate(4, (i) => find.byKey(ValueKey('crop-handle-$i')));
+
+  Future<void> setCorners(WidgetTester tester, List<Offset> points) async {
+    final rect = tester.getRect(mainImage());
+    final corners = handles();
+    for (var i = 0; i < 4; i++) {
+      final target =
+          rect.topLeft +
+          Offset(points[i].dx * rect.width, points[i].dy * rect.height);
+      await tester.dragFrom(
+        tester.getCenter(corners[i]),
+        target - tester.getCenter(corners[i]),
+      );
+      await tester.pump();
+    }
+  }
+
+  testWidgets('inside drag moves the whole quadrilateral within image bounds', (
+    tester,
+  ) async {
+    CropQuad? result;
+    await open(tester, (value) => result = value);
+    await setCorners(tester, [
+      const Offset(.2, .25),
+      const Offset(.75, .15),
+      const Offset(.8, .75),
+      const Offset(.15, .8),
+    ]);
+    final rect = tester.getRect(mainImage());
+    final corners = handles();
+    final before = corners.map(tester.getCenter).toList();
+    final gesture = await tester.startGesture(rect.center);
+    await gesture.moveBy(Offset(rect.width * .1, rect.height * .1));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('crop-magnifier')), findsNothing);
+    for (var i = 0; i < 4; i++) {
+      final delta = tester.getCenter(corners[i]) - before[i];
+      expect(delta.dx, closeTo(rect.width * .1, .01));
+      expect(delta.dy, closeTo(rect.height * .1, .01));
+    }
+    expect(tester.getRect(mainImage()), rect);
+
+    await gesture.moveBy(Offset(rect.width, -rect.height * .05));
+    await tester.pump();
+    final bounded = corners.map(tester.getCenter).toList();
+    for (var i = 0; i < 4; i++) {
+      expect(bounded[i].dx - before[i].dx, closeTo(rect.width * .2, .01));
+      expect(bounded[i].dy - before[i].dy, closeTo(rect.height * .05, .01));
+    }
+    expect(bounded[2].dx, closeTo(rect.right, .01));
+    await gesture.moveBy(Offset(-rect.width * .05, rect.height));
+    await tester.pump();
+    final atBottom = corners.map(tester.getCenter).toList();
+    for (var i = 0; i < 4; i++) {
+      expect(atBottom[i].dx - before[i].dx, closeTo(rect.width * .15, .01));
+      expect(atBottom[i].dy - before[i].dy, closeTo(rect.height * .2, .01));
+    }
+    expect(atBottom[3].dy, closeTo(rect.bottom, .01));
+    await gesture.moveBy(Offset(-rect.width, -rect.height * .05));
+    await tester.pump();
+    final atLeft = corners.map(tester.getCenter).toList();
+    for (var i = 0; i < 4; i++) {
+      expect(atLeft[i].dx - before[i].dx, closeTo(-rect.width * .15, .01));
+      expect(atLeft[i].dy - before[i].dy, closeTo(rect.height * .15, .01));
+    }
+    expect(atLeft[3].dx, closeTo(rect.left, .01));
+    await gesture.moveBy(Offset(rect.width * .05, -rect.height));
+    await tester.pump();
+    final atTop = corners.map(tester.getCenter).toList();
+    for (var i = 0; i < 4; i++) {
+      expect(atTop[i].dx - before[i].dx, closeTo(-rect.width * .1, .01));
+      expect(atTop[i].dy - before[i].dy, closeTo(-rect.height * .15, .01));
+    }
+    expect(atTop[1].dy, closeTo(rect.top, .01));
+    await gesture.up();
+    await tester.tap(find.text('Uygula'));
+    await tester.pumpAndSettle();
+    expect(result!.isValid, isTrue);
+  });
+
+  testWidgets(
+    'outside drag is ignored and corner drag does not move selection',
+    (tester) async {
+      await open(tester, (_) {});
+      await setCorners(tester, [
+        const Offset(.2, .25),
+        const Offset(.75, .15),
+        const Offset(.8, .75),
+        const Offset(.15, .8),
+      ]);
+      final rect = tester.getRect(mainImage());
+      final corners = handles();
+      final before = corners.map(tester.getCenter).toList();
+      await tester.dragFrom(
+        rect.topLeft + Offset(rect.width * .05, rect.height * .1),
+        const Offset(45, 30),
+      );
+      await tester.pump();
+      expect(corners.map(tester.getCenter).toList(), before);
+      await tester.dragFrom(
+        rect.topLeft + Offset(rect.width * .19, rect.height * .16),
+        const Offset(45, 30),
+      );
+      await tester.pump();
+      expect(corners.map(tester.getCenter).toList(), before);
+      final drag = await tester.startGesture(before[0] + const Offset(10, 10));
+      await drag.moveBy(const Offset(20, 15));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('crop-magnifier')), findsOneWidget);
+      expect(tester.getCenter(corners[0]), before[0] + const Offset(20, 15));
+      for (var i = 1; i < 4; i++) {
+        expect(tester.getCenter(corners[i]), before[i]);
+      }
+      await drag.up();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('crop-magnifier')), findsNothing);
+    },
+  );
+
+  testWidgets('translated selection crops the matching source pixels', (
+    tester,
+  ) async {
+    CropQuad? result;
+    await open(tester, (value) => result = value);
+    await setCorners(tester, [
+      const Offset(.25, .25),
+      const Offset(.75, .25),
+      const Offset(.75, .75),
+      const Offset(.25, .75),
+    ]);
+    final rect = tester.getRect(mainImage());
+    await tester.dragFrom(
+      rect.center,
+      Offset(rect.width * .125, rect.height * .125),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Uygula'));
+    await tester.pumpAndSettle();
+    expect(result!.topLeft.dx, closeTo(.375, .0001));
+    expect(result!.topLeft.dy, closeTo(.375, .0001));
+    expect(result!.bottomRight.dx, closeTo(.875, .0001));
+    expect(result!.bottomRight.dy, closeTo(.875, .0001));
+
+    await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp(
+        'crop_move_test_',
+      );
+      try {
+        final source = img.Image(width: 80, height: 40);
+        for (final pixel in source) {
+          pixel.setRgb(pixel.x * 3, pixel.y * 6, 0);
+        }
+        final bytes = img.encodePng(source);
+        final file = File(
+          '${directory.path}${Platform.pathSeparator}source.png',
+        );
+        await file.writeAsBytes(bytes);
+        final crop = await const ImageCropService().createCrop(
+          file.path,
+          0,
+          result!,
+        );
+        try {
+          final output = img.decodePng(await File(crop.path).readAsBytes())!;
+          expect((output.width, output.height), (40, 20));
+          expect(output.getPixel(0, 0).r, closeTo(90, 1));
+          expect(output.getPixel(0, 0).g, closeTo(90, 1));
+          expect(output.getPixel(39, 19).r, closeTo(207, 1));
+          expect(output.getPixel(39, 19).g, closeTo(204, 1));
+          expect(await file.readAsBytes(), bytes);
+        } finally {
+          await crop.release();
+        }
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+  });
 
   testWidgets('four independent corners, fixed image, magnifier and cancel', (
     tester,
