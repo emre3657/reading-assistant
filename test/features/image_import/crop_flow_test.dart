@@ -77,7 +77,7 @@ void main() {
     expect(controller.selection!.file.path, 'source.png');
 
     await openCrop();
-    final handle = find.byKey(const ValueKey('crop-handle--1-0'));
+    final handle = find.byKey(const ValueKey('crop-handle-0'));
     final drag = await tester.startGesture(tester.getCenter(handle));
     await drag.moveBy(const Offset(20, 0));
     await drag.moveBy(const Offset(30, 0));

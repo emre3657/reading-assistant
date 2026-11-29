@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_controller.dart';
 import 'package:reading_assistant/features/image_import/services/image_crop_service.dart';
+import 'package:reading_assistant/features/image_import/services/crop_geometry.dart';
 
 import 'test_doubles.dart';
 
@@ -15,7 +16,7 @@ class _DelayedCropService extends ImageCropService {
   String? output;
 
   @override
-  Future<OwnedCrop> createCrop(String path, int turns, Rect bounds) async {
+  Future<OwnedCrop> createCrop(String path, int turns, CropQuad bounds) async {
     await gate.future;
     final result = await super.createCrop(path, turns, bounds);
     output = result.path;
@@ -67,7 +68,7 @@ void main() {
     final draft = original.copyForBatch();
     final applied = await tester.runAsync(
       () => draft.applyCrop(
-        const Rect.fromLTRB(0, 0, .5, 1),
+        CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
         expectedRevision: draft.revision,
         expectedText: draft.textController.text,
       ),
@@ -111,7 +112,7 @@ void main() {
     controller.textController.text = 'Korunan metin';
     final applied = await tester.runAsync(
       () => controller.applyCrop(
-        const Rect.fromLTRB(0, 0, .5, 1),
+        CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
         expectedRevision: controller.revision,
         expectedText: controller.textController.text,
       ),
@@ -130,7 +131,7 @@ void main() {
     expect(
       await tester.runAsync(
         () => controller.applyCrop(
-          const Rect.fromLTRB(0, 0, .75, 1),
+          CropQuad.fromRect(const Rect.fromLTRB(0, 0, .75, 1)),
           expectedRevision: controller.revision,
           expectedText: '',
         ),
@@ -143,7 +144,7 @@ void main() {
     expect(
       await tester.runAsync(
         () => controller.applyCrop(
-          const Rect.fromLTRB(0, 0, 1, .5),
+          CropQuad.fromRect(const Rect.fromLTRB(0, 0, 1, .5)),
           expectedRevision: controller.revision,
           expectedText: '',
         ),
@@ -176,7 +177,7 @@ void main() {
     expect(
       await tester.runAsync(
         () => controller.applyCrop(
-          const Rect.fromLTRB(0, 0, .5, 1),
+          CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
           expectedRevision: controller.revision,
           expectedText: '',
         ),
@@ -208,7 +209,7 @@ void main() {
     bad.textController.text = 'Korunan metin';
     final applied = await tester.runAsync(
       () => bad.applyCrop(
-        const Rect.fromLTRB(0, 0, .5, 1),
+        CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
         expectedRevision: bad.revision,
         expectedText: bad.textController.text,
       ),
@@ -224,7 +225,7 @@ void main() {
     final closed = create(crop: service);
     final result = await tester.runAsync(() async {
       final pending = closed.applyCrop(
-        const Rect.fromLTRB(0, 0, .5, 1),
+        CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
         expectedRevision: closed.revision,
         expectedText: '',
       );

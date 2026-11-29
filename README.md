@@ -15,7 +15,7 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 - Galeriden görsel seçme, önizleme, değiştirme ve kaldırma.
 - Kamerayla fotoğraf çekip aynı önizleme ve metin çıkarma akışında kullanma.
 - Görseli sola veya sağa 90° döndürme.
-- Görseli OCR öncesinde serbestçe kırpma; mevcut metin varsa uygulamadan önce onay isteme.
+- OCR öncesinde dört köşeli manuel kırpma ve perspektif düzeltme; mevcut metin varsa uygulamadan önce onay isteme. Bu işlem kitap kıvrımını düzeltmez.
 - Latin karakter modeliyle cihaz üzerinde metin çıkarma.
 - Görsel kullanmadan metin yazma veya yapıştırma.
 - Metni onayla temizleme; yazma alanını temizleyerek kapatma.

@@ -23,6 +23,7 @@ import '../../library/data/document_store.dart';
 
 import '../services/image_picker_service.dart';
 import '../services/image_rotation_service.dart';
+import '../services/crop_geometry.dart';
 import '../services/text_recognition_service.dart';
 
 import 'image_import_controller.dart';
@@ -597,7 +598,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     final retained = _controller.retainOwnedImage();
     setState(() => _cropOpen = true);
     try {
-      final route = MaterialPageRoute<Rect>(
+      final route = MaterialPageRoute<CropQuad>(
         builder: (_) => CropScreen(
           image: selection.image,
           quarterTurns: _controller.quarterTurns,
@@ -605,9 +606,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       );
       final bounds = await Navigator.of(context).push(route);
       await route.completed;
-      if (!mounted ||
-          bounds == null ||
-          bounds == const Rect.fromLTRB(0, 0, 1, 1)) {
+      if (!mounted || bounds == null || bounds == const CropQuad.full()) {
         return;
       }
       if (_controller.revision != revision ||

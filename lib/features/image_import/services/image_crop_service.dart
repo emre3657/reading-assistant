@@ -1,9 +1,10 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+
+import 'crop_geometry.dart';
 
 class OwnedCrop {
   OwnedCrop._(this.path, this._directory);
@@ -37,17 +38,9 @@ class ImageCropService {
   Future<OwnedCrop> createCrop(
     String sourcePath,
     int quarterTurns,
-    Rect bounds,
+    CropQuad bounds,
   ) async {
-    if (!bounds.left.isFinite ||
-        !bounds.top.isFinite ||
-        !bounds.right.isFinite ||
-        !bounds.bottom.isFinite ||
-        bounds.left < 0 ||
-        bounds.top < 0 ||
-        bounds.right > 1 ||
-        bounds.bottom > 1 ||
-        bounds.isEmpty) {
+    if (!bounds.isValid) {
       throw ArgumentError.value(bounds, 'bounds');
     }
     final directory = await Directory.systemTemp.createTemp(
@@ -72,35 +65,43 @@ class ImageCropService {
   }
 }
 
-void _cropToFile(String sourcePath, String path, int turns, Rect bounds) {
+void _cropToFile(String sourcePath, String path, int turns, CropQuad bounds) {
   final decoded = img.decodeImage(File(sourcePath).readAsBytesSync());
   if (decoded == null) throw const FormatException('Unsupported image');
   final oriented = img.bakeOrientation(decoded);
   final rotated = turns % 4 == 0
       ? oriented
       : img.copyRotate(oriented, angle: (turns % 4) * 90);
-  final left = (bounds.left * rotated.width).round().clamp(
-    0,
-    rotated.width - 1,
+  final size = cropOutputSize(bounds, rotated.width, rotated.height);
+  final width = size.width.toInt();
+  final height = size.height.toInt();
+  final transform = CropHomography(bounds);
+  final source = rotated.hasPalette ? rotated.convert(numChannels: 4) : rotated;
+  final cropped = img.Image(
+    width: width,
+    height: height,
+    format: source.format,
+    numChannels: source.numChannels,
+    iccp: source.iccProfile,
   );
-  final top = (bounds.top * rotated.height).round().clamp(
-    0,
-    rotated.height - 1,
-  );
-  final right = (bounds.right * rotated.width).round().clamp(
-    left + 1,
-    rotated.width,
-  );
-  final bottom = (bounds.bottom * rotated.height).round().clamp(
-    top + 1,
-    rotated.height,
-  );
-  final cropped = img.copyCrop(
-    rotated,
-    x: left,
-    y: top,
-    width: right - left,
-    height: bottom - top,
-  );
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final point = transform.map((x + .5) / width, (y + .5) / height);
+      final sx = (point.dx * source.width - .5).clamp(0.0, source.width - 1.0);
+      final sy = (point.dy * source.height - .5).clamp(
+        0.0,
+        source.height - 1.0,
+      );
+      cropped.setPixel(
+        x,
+        y,
+        source.getPixelInterpolate(
+          sx,
+          sy,
+          interpolation: img.Interpolation.linear,
+        ),
+      );
+    }
+  }
   File(path).writeAsBytesSync(img.encodePng(cropped));
 }
