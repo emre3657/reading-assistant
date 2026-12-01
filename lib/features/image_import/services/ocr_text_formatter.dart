@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'ocr_result.dart';
 
 /// Turns printed line breaks in OCR output into reading text.
@@ -29,24 +31,10 @@ String joinOcrLines(String raw) {
 ///
 /// Heuristic, never exact. Falls back to [joinOcrLines] on the raw text when
 /// the layout is missing, too small, inconsistent with the text, or when the
-/// text already contains blank lines. Lines keep the order provided by [result];
-/// no text is removed, reordered or corrected. All thresholds are ratios of
-/// the local column width (median left/right edge of the neighbouring lines),
-/// never pixel constants, so image scale does not matter. Native OCR blocks
-/// are not treated as paragraphs; vertical gaps, line angle and character
-/// counts are not used (unreliable on skewed photos).
-///
-/// A paragraph break is inserted before a line when:
-/// - it has a clear first-line indent (at least 3% of the column width right
-///   of the local left edge) and the previous line ends a sentence or is
-///   clearly short (at least 12% shorter than the local right edge). The
-///   previous line must not end with a letter + hyphen; and
-/// - it is a likely heading: a lone single-line block, at most 60% of the
-///   column wide, centered on the column (within 8%), without a sentence end.
-///   A break is also inserted after a heading. A heading is not a
-///   continuation of a hyphen-split word.
-/// Hyphen joining and list markers behave as in [joinOcrLines] within a
-/// paragraph; no word is joined across a paragraph or heading break.
+/// text already contains blank lines. Lines keep the order provided by [result].
+/// Local line heights, gaps and alignment provide evidence of headings,
+/// paragraphs, list items and column changes. Uncertain boundaries retain a
+/// single line break; no OCR blocks are treated as automatic paragraphs.
 String joinOcrResult(OcrResult result) {
   final fallback = joinOcrLines(result.text);
   final lines = result.lines
@@ -58,10 +46,6 @@ String joinOcrResult(OcrResult result) {
 
   final n = lines.length;
   final windowSize = n < _windowSize ? n : _windowSize;
-  final blockLineCounts = <int, int>{};
-  for (final line in lines) {
-    blockLineCounts.update(line.blockIndex, (c) => c + 1, ifAbsent: () => 1);
-  }
   final texts = [for (final line in lines) line.text.trim()];
 
   // Local column measures per line; null when no reliable column exists.
@@ -74,24 +58,48 @@ String joinOcrResult(OcrResult result) {
       ),
   ];
 
+  double height(int i) => lines[i].bottom - lines[i].top;
+
+  double localHeight(int i) {
+    final neighbors = <double>[];
+    for (var j = math.max(0, i - 3); j <= math.min(n - 1, i + 3); j++) {
+      if (j != i) neighbors.add(height(j));
+    }
+    return neighbors.isEmpty ? height(i) : _median(neighbors);
+  }
+
+  double gap(int before, int after) => lines[after].top - lines[before].bottom;
+
+  bool sameRow(int i, int j) {
+    final a = lines[i];
+    final b = lines[j];
+    final overlap = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+    return overlap >= 0.5 * math.min(height(i), height(j)) &&
+        (a.right <= b.left || b.right <= a.left);
+  }
+
   bool isHeading(int i) {
-    final column = columns[i];
-    if (column == null) return false;
     final line = lines[i];
     final text = texts[i];
-    if (blockLineCounts[line.blockIndex] != 1) return false;
-    if (line.right - line.left > _headingMaxWidth * column.width) return false;
-    final center = (line.left + line.right) / 2;
-    if ((center - column.center).abs() >
-        _headingCenterTolerance * column.width) {
+    if (_endsSentence.hasMatch(text)) return false;
+    if (i > 0 &&
+        _endsWithSplitWord.hasMatch(texts[i - 1]) &&
+        _startsLowercase.hasMatch(text)) {
       return false;
     }
-    if (_endsSentence.hasMatch(text)) return false;
-    final continuesSplitWord =
-        i > 0 &&
-        _endsWithSplitWord.hasMatch(texts[i - 1]) &&
-        _startsLowercase.hasMatch(text);
-    return !continuesSplitWord;
+    if ((i > 0 && sameRow(i - 1, i)) || (i + 1 < n && sameRow(i, i + 1))) {
+      return false;
+    }
+    final local = localHeight(i);
+    final before = i == 0 ? 0.0 : gap(i - 1, i);
+    final after = i == n - 1 ? 0.0 : gap(i, i + 1);
+    final larger = height(i) >= 1.12 * local;
+    final separated = before >= 0.45 * local || after >= 0.45 * local;
+    final column = columns[i];
+    final short =
+        column != null && line.right - line.left <= 1.15 * column.width;
+    final isolated = before >= 0.8 * local && after >= 0.65 * local;
+    return (larger && separated) || (short && isolated);
   }
 
   bool startsIndentedParagraph(int i) {
@@ -99,29 +107,106 @@ String joinOcrResult(OcrResult result) {
     if (i == 0 || column == null) return false;
     final previous = texts[i - 1];
     if (_endsWithSplitWord.hasMatch(previous)) return false;
-    if (lines[i].left - column.left < _indentMin * column.width) return false;
+    final indent = lines[i].left - column.left;
+    if (indent < math.max(0.035 * column.width, 0.55 * localHeight(i))) {
+      return false;
+    }
     final previousIsShort =
         lines[i - 1].right <= column.right - _shortLineMin * column.width;
     return _endsSentence.hasMatch(previous) || previousIsShort;
   }
 
   final headings = [for (var i = 0; i < n; i++) isHeading(i)];
-  final paragraphs = <List<String>>[];
-  for (var i = 0; i < n; i++) {
-    final startsNew =
-        i == 0 || headings[i] || headings[i - 1] || startsIndentedParagraph(i);
-    if (startsNew) paragraphs.add([]);
-    paragraphs.last.add(texts[i]);
+  final buffer = StringBuffer(texts.first);
+  var inList = _startsLayoutListItem.hasMatch(texts.first);
+  for (var i = 1; i < n; i++) {
+    final previous = lines[i - 1];
+    final current = lines[i];
+    final local = localHeight(i);
+    final verticalGap = gap(i - 1, i);
+    final row = sameRow(i - 1, i);
+    final marker = _startsLayoutListItem.hasMatch(texts[i]);
+    final columnChange =
+        current.top < previous.top - local &&
+        (current.left >= previous.right || current.right <= previous.left);
+    final previousEnded = _endsSentence.hasMatch(texts[i - 1]);
+    final aligned = (current.left - previous.left).abs() <= 0.35 * local;
+    final column = columns[i];
+    final shortPair =
+        column != null &&
+        previous.right - previous.left < 0.9 * column.width &&
+        current.right - current.left < 0.9 * column.width;
+    final unmarkedItems =
+        aligned &&
+        previousEnded &&
+        _endsSentence.hasMatch(texts[i]) &&
+        shortPair;
+    final indentedItem =
+        !inList &&
+        current.left - previous.left >= local &&
+        _endsSentence.hasMatch(texts[i]) &&
+        !_endsWithSplitWord.hasMatch(texts[i - 1]);
+    final labelPair =
+        aligned &&
+        _hasInlineLabel.hasMatch(texts[i - 1]) &&
+        _hasInlineLabel.hasMatch(texts[i]);
+    final indentParagraph = !inList && startsIndentedParagraph(i);
+    String separator;
+    if (row) {
+      separator = ' ';
+    } else if (headings[i] || headings[i - 1] || columnChange) {
+      separator = '\n\n';
+    } else if (marker ||
+        (inList && previousEnded) ||
+        unmarkedItems ||
+        indentedItem ||
+        labelPair) {
+      separator = '\n';
+    } else if (indentParagraph ||
+        (verticalGap >= 1.25 * local && previousEnded)) {
+      separator = '\n\n';
+    } else if (verticalGap >= 0.9 * local ||
+        (column == null &&
+            !inList &&
+            !aligned &&
+            !(_endsWithSplitWord.hasMatch(texts[i - 1]) &&
+                _startsLowercase.hasMatch(texts[i])))) {
+      separator = '\n';
+    } else {
+      separator = ' ';
+    }
+    final joinsWord =
+        separator == ' ' &&
+        !row &&
+        _endsWithSplitWord.hasMatch(texts[i - 1]) &&
+        _startsLowercase.hasMatch(texts[i]);
+    if (joinsWord) {
+      final accumulated = buffer.toString();
+      buffer
+        ..clear()
+        ..write(accumulated.substring(0, accumulated.length - 1))
+        ..write(texts[i]);
+    } else {
+      buffer
+        ..write(separator)
+        ..write(texts[i]);
+    }
+    if (headings[i] || headings[i - 1] || columnChange || separator == '\n\n') {
+      inList = marker && !headings[i];
+    } else if (marker || indentedItem) {
+      inList = true;
+    } else if (inList &&
+        !row &&
+        (verticalGap > local || current.left < previous.left - local)) {
+      inList = false;
+    }
   }
-  return paragraphs.map(_joinLineTexts).join('\n\n');
+  return buffer.toString();
 }
 
 const _minLayoutLines = 6;
 const _windowSize = 7;
-const _indentMin = 0.03;
 const _shortLineMin = 0.12;
-const _headingMaxWidth = 0.6;
-const _headingCenterTolerance = 0.08;
 
 final _endsSentence = RegExp('[.!?…]["\'”»’)\\]]*\$');
 
@@ -137,7 +222,7 @@ class _Column {
 
 /// Median left/right edge of the [size] lines starting at [start]. Null when
 /// the lines do not look like a text column (fewer than half are about full
-/// width), for example poetry or scattered fragments.
+/// width and overlap the estimated column), for example scattered fragments.
 _Column? _columnAround(List<OcrLine> lines, int start, int size) {
   final window = lines.sublist(start, start + size);
   final column = _Column(
@@ -146,7 +231,13 @@ _Column? _columnAround(List<OcrLine> lines, int start, int size) {
   );
   if (column.width <= 0) return null;
   final wide = window
-      .where((line) => line.right - line.left >= 0.8 * column.width)
+      .where(
+        (line) =>
+            line.right - line.left >= 0.8 * column.width &&
+            math.min(line.right, column.right) -
+                    math.max(line.left, column.left) >=
+                0.5 * column.width,
+      )
       .length;
   return wide * 2 >= size ? column : null;
 }
@@ -179,6 +270,8 @@ bool _layoutMatchesText(OcrResult result, List<OcrLine> lines) {
 final _endsWithSplitWord = RegExp(r'\p{L}[-\u00AD\u2010]$', unicode: true);
 final _startsLowercase = RegExp(r'^\p{Ll}', unicode: true);
 final _startsListItem = RegExp(r'^(?:[-•*–]|\d+[.)])\s');
+final _startsLayoutListItem = RegExp(r'^(?:[-•*–]|\d+[.)])(?:\s|$)');
+final _hasInlineLabel = RegExp(r'^[^:]{1,40}:\s+\S');
 
 String _joinParagraph(String paragraph) {
   return _joinLineTexts(paragraph.split('\n'));

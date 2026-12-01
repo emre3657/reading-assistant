@@ -12,6 +12,7 @@ OcrLine _line(
   double left = 40,
   double right = 860,
   double top = 0,
+  double height = 40,
   double scale = 1,
 }) => OcrLine(
   text: text,
@@ -19,7 +20,7 @@ OcrLine _line(
   left: left * scale,
   top: top * scale,
   right: right * scale,
-  bottom: (top + 40) * scale,
+  bottom: (top + height) * scale,
 );
 
 OcrResult _result(List<OcrLine> lines, {String? text}) =>
@@ -117,13 +118,13 @@ void main() {
     test('a centered single-line block is a heading: split before and '
         'after', () {
       final result = _result([
-        _line('birinci paragraf tam satır sürer'),
-        _line('ikinci satır da sürer'),
-        _line('cümleyi burada bitirir.', right: 500),
-        _line('Başlık', block: 1, left: 400, right: 500),
-        _line('sonraki metin tam satır sürer', block: 2),
-        _line('ikinci satır da sürer', block: 2),
-        _line('üçüncü satır da sürer', block: 2),
+        _line('birinci paragraf tam satır sürer', top: 0),
+        _line('ikinci satır da sürer', top: 50),
+        _line('cümleyi burada bitirir.', right: 500, top: 100),
+        _line('Başlık', block: 1, left: 400, right: 500, top: 170, height: 50),
+        _line('sonraki metin tam satır sürer', block: 2, top: 250),
+        _line('ikinci satır da sürer', block: 2, top: 300),
+        _line('üçüncü satır da sürer', block: 2, top: 350),
       ]);
       expect(
         joinOcrResult(result),
@@ -136,8 +137,8 @@ void main() {
     test('no hyphen joining across a heading boundary', () {
       final result = _result([
         _line('birinci paragraf tam satır ve kelime-'),
-        _line('Başlık', block: 1, left: 400, right: 500),
-        _line('sonraki', block: 2),
+        _line('Başlık', block: 1, left: 400, right: 500, top: 90, height: 50),
+        _line('sonraki', block: 2, top: 180),
         ..._filler(4),
       ]);
       expect(joinOcrResult(result), contains('kelime-\n\nBaşlık\n\nsonraki'));
@@ -152,6 +153,36 @@ void main() {
         ..._filler(3),
       ]);
       expect(joinOcrResult(result), isNot(contains('\n\n')));
+    });
+
+    test('short sentences and uppercase body lines are not headings', () {
+      final result = _result([
+        _line('Normal metin sürer', top: 0),
+        _line('Kısa cümle.', block: 1, right: 250, top: 48),
+        _line('BÜYÜK HARFLİ NORMAL METİN', block: 2, top: 96),
+        _line('ve devam eder', block: 2, top: 144),
+        _line('başka satır', block: 2, top: 192),
+        _line('son satır.', block: 2, top: 240),
+      ]);
+      final output = joinOcrResult(result);
+      expect(output, contains('Kısa cümle. BÜYÜK HARFLİ NORMAL METİN ve'));
+      expect(output, isNot(contains('\n\n')));
+    });
+
+    test('joins split words in a list without removing real hyphens', () {
+      final result = _result([
+        _line('• bir söz-', top: 0),
+        _line('cük devam eder.', top: 48),
+        _line('• Kuzey-', top: 96),
+        _line('Doğu yönü.', top: 144),
+        _line('• bir başka satır', top: 192),
+        _line('devam eder.', top: 240),
+      ]);
+      expect(
+        joinOcrResult(result),
+        '• bir sözcük devam eder.\n• Kuzey- Doğu yönü.\n'
+        '• bir başka satır devam eder.',
+      );
     });
 
     test('list markers still stay on their own line', () {
@@ -199,18 +230,22 @@ void main() {
         expect(joinOcrResult(result), joinOcrLines(result.text));
       });
 
-      test('when lines do not form a column (no guesses)', () {
-        final lines = [
-          for (var i = 0; i < 8; i++)
-            _line(
-              'şiir satırı $i',
-              left: 40 + (i % 3) * 200,
-              right: 200 + (i % 3) * 200,
-            ),
-        ];
-        final output = joinOcrResult(_result(lines));
-        expect(output, isNot(contains('\n\n')));
-      });
+      test(
+        'when lines do not form a column, preserves uncertain line breaks',
+        () {
+          final lines = [
+            for (var i = 0; i < 8; i++)
+              _line(
+                'şiir satırı $i',
+                left: 40 + (i % 3) * 200,
+                right: 200 + (i % 3) * 200,
+                top: i * 50,
+              ),
+          ];
+          final output = joinOcrResult(_result(lines));
+          expect(output, lines.map((line) => line.text).join('\n'));
+        },
+      );
 
       test('empty text', () {
         expect(joinOcrResult(const OcrResult('')), '');
