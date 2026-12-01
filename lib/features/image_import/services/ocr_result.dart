@@ -13,7 +13,7 @@ class OcrLine {
 
   final String text;
 
-  /// Index of the native OCR block the line belongs to (reading order).
+  /// Index of the native OCR block the line belongs to.
   final int blockIndex;
   final double left;
   final double top;
@@ -21,8 +21,8 @@ class OcrLine {
   final double bottom;
 }
 
-/// Unmodified OCR text plus the lines it was built from, in native reading
-/// order. [lines] is empty when no layout is available.
+/// OCR text and its lines. The service returns native order; derived results
+/// can use a different reading order. [lines] is empty without layout.
 class OcrResult {
   const OcrResult(this.text, {this.lines = const []});
 

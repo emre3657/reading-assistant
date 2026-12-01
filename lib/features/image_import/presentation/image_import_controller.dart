@@ -10,6 +10,7 @@ import '../services/image_crop_service.dart';
 import '../services/crop_geometry.dart';
 import '../services/image_rotation_service.dart';
 import '../services/ocr_result.dart';
+import '../services/ocr_reading_order.dart';
 import '../services/ocr_text_formatter.dart';
 import '../services/text_recognition_service.dart';
 
@@ -504,7 +505,7 @@ class ImageImportController extends ChangeNotifier {
     return true;
   }
 
-  /// Shows the text derived from the raw OCR result, joined or not. Edits are
+  /// Shows the reading-ordered OCR result, joined or not. Edits are
   /// replaced, so the screen must have confirmed first. [_generatedText]
   /// follows the displayed generated text, which keeps edit detection correct.
   void setJoinLines(bool value, {required int expectedRevision}) {
@@ -514,7 +515,8 @@ class ImageImportController extends ChangeNotifier {
     }
     _joinLines = value;
     if (ocr != null && !_isRecognizing) {
-      final display = value ? joinOcrResult(ocr) : ocr.text;
+      final ordered = orderOcrResult(ocr);
+      final display = value ? joinOcrResult(ordered) : ordered.text;
       _generatedText = display;
       textController.value = TextEditingValue(text: display);
     }
@@ -593,7 +595,8 @@ class ImageImportController extends ChangeNotifier {
             'Görselde metin bulunamadı. Daha net veya daha yakın bir '
             'fotoğrafla "Metni çıkar" düğmesine tekrar basabilirsin.';
       } else {
-        final display = _joinLines ? joinOcrResult(ocr) : ocr.text;
+        final ordered = orderOcrResult(ocr);
+        final display = _joinLines ? joinOcrResult(ordered) : ordered.text;
         _generatedText = display;
         _ocrResult = ocr;
         textController.value = TextEditingValue(text: display);

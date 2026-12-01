@@ -392,5 +392,86 @@ void main() {
       await _toggle(tester);
       expect(_fieldText(tester), contains('\n\nikinci paragraf'));
     });
+
+    testWidgets('both switch modes use the same corrected reading order', (
+      tester,
+    ) async {
+      layout = OcrResult(
+        'ikinci\nilk\nüçüncü',
+        lines: [
+          OcrLine(
+            text: 'ikinci',
+            blockIndex: 0,
+            left: 0,
+            top: 40,
+            right: 80,
+            bottom: 60,
+          ),
+          OcrLine(
+            text: 'ilk',
+            blockIndex: 1,
+            left: 0,
+            top: 0,
+            right: 80,
+            bottom: 20,
+          ),
+          OcrLine(
+            text: 'üçüncü',
+            blockIndex: 2,
+            left: 0,
+            top: 80,
+            right: 80,
+            bottom: 100,
+          ),
+        ],
+      );
+      await startWithLayout(tester);
+      await _extract(tester);
+      expect(_fieldText(tester), 'ilk ikinci üçüncü');
+      await _toggle(tester);
+      expect(_fieldText(tester), 'ilk\nikinci\nüçüncü');
+      await _toggle(tester);
+      expect(_fieldText(tester), 'ilk ikinci üçüncü');
+      expect(layout.text, 'ikinci\nilk\nüçüncü');
+    });
+
+    testWidgets('both switch modes preserve existing paragraph boundaries', (
+      tester,
+    ) async {
+      layout = OcrResult(
+        'ikinci\n\nilk\nüçüncü\ndördüncü\nbeşinci\naltıncı',
+        lines: [
+          for (final (index, text) in [
+            'ikinci',
+            'ilk',
+            'üçüncü',
+            'dördüncü',
+            'beşinci',
+            'altıncı',
+          ].indexed)
+            OcrLine(
+              text: text,
+              blockIndex: index,
+              left: 0,
+              top: (index == 0 ? 40 : (index - 1) * 80).toDouble(),
+              right: 80,
+              bottom: ((index == 0 ? 40 : (index - 1) * 80) + 20).toDouble(),
+            ),
+        ],
+      );
+      await startWithLayout(tester);
+      await _extract(tester);
+      expect(
+        _fieldText(tester),
+        'ikinci\n\nilk üçüncü dördüncü beşinci altıncı',
+      );
+      await _toggle(tester);
+      expect(_fieldText(tester), layout.text);
+      await _toggle(tester);
+      expect(
+        _fieldText(tester),
+        'ikinci\n\nilk üçüncü dördüncü beşinci altıncı',
+      );
+    });
   });
 }

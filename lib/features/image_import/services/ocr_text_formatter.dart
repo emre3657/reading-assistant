@@ -29,7 +29,7 @@ String joinOcrLines(String raw) {
 ///
 /// Heuristic, never exact. Falls back to [joinOcrLines] on the raw text when
 /// the layout is missing, too small, inconsistent with the text, or when the
-/// text already contains blank lines. Lines keep their native reading order;
+/// text already contains blank lines. Lines keep the order provided by [result];
 /// no text is removed, reordered or corrected. All thresholds are ratios of
 /// the local column width (median left/right edge of the neighbouring lines),
 /// never pixel constants, so image scale does not matter. Native OCR blocks

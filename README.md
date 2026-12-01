@@ -22,7 +22,7 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 - Metni elle düzeltme ve düzenlenmiş metni değiştiren işlemlerden önce onay isteme.
 - Başarılı OCR sonrasında metin biçimlendirme bölümüne otomatik kaydırma.
 
-“Satırları birleştir” seçeneği basılı satır sonlarını birleştirir; paragraf, başlık ve satır sonunda tireyle bölünmüş kelimeleri tahmin eder. Yeni görsel taslaklarında varsayılan olarak açıktır ve OCR öncesinde veya sırasında değiştirilebilir. Kapatıldığında oturumdaki ham OCR sonucu geri gelir; elle düzenleme varsa önce onay istenir.
+OCR satırları konumlarına göre okuma sırasına yerleştirilmeye çalışılır. Ham metinde boş paragraf satırları varsa veya metin satırlarla kesin eşleşmiyorsa ham sıra korunur. “Satırları birleştir” seçeneği basılı satır sonlarını birleştirir; paragraf, başlık ve satır sonunda tireyle bölünmüş kelimeleri tahmin eder. Yeni görsel taslaklarında varsayılan olarak açıktır ve OCR öncesinde veya sırasında değiştirilebilir. Kapatıldığında satır sonları gösterilir; elle düzenleme varsa önce onay istenir. Ham OCR sonucu oturumda korunur.
 
 ### Sesli okuma
 
