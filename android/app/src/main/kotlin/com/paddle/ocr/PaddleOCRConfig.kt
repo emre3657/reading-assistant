@@ -22,7 +22,7 @@ data class PaddleOCRConfig(
     val detThresh: Float = 0.3f,
     val detBoxThresh: Float = 0.6f,
     val detUnclipRatio: Float = 1.5f,
-    val detMaxCandidates: Int = 3000,
+    val detMaxCandidates: Int = 1000,
     val detUseDilation: Boolean = false,
     val detScoreMode: String = "fast",
     val detBoxType: String = "quad",

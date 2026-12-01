@@ -28,43 +28,43 @@ data class RecPreprocessResult(
 
 object RecPreprocessor {
     private const val FIXED_HEIGHT = 48
+    private const val MIN_IMG_W = 320
     private const val MAX_IMG_W = 3200
 
     fun preprocessBatch(crops: List<Mat>): RecPreprocessResult {
-        // Convert BGR to RGB and resize to fixed height while preserving aspect ratio
+        require(crops.isNotEmpty()) { "At least one text crop is required" }
+        require(crops.all { it.rows() > 0 && it.cols() > 0 && it.channels() == 3 }) {
+            "Text crops must be nonempty BGR images"
+        }
         val resizedMats = mutableListOf<Mat>()
+        val paddedWidths = mutableListOf<Int>()
         for (crop in crops) {
-            // Convert BGR to RGB (model expects RGB input)
-            val rgb = Mat()
-            Imgproc.cvtColor(crop, rgb, Imgproc.COLOR_BGR2RGB)
-            val h = rgb.rows()
-            val w = rgb.cols()
-            val aspectRatio = if (h > 0) w.toDouble() / h else 1.0
-            val newW = ceil(FIXED_HEIGHT * aspectRatio).toInt().coerceAtMost(MAX_IMG_W)
+            val aspectRatio = crop.cols().toDouble() / crop.rows()
+            val paddedWidth = (FIXED_HEIGHT * maxOf(MIN_IMG_W.toDouble() / FIXED_HEIGHT, aspectRatio))
+                .toInt().coerceAtMost(MAX_IMG_W)
+            val newW = ceil(FIXED_HEIGHT * aspectRatio).toInt().coerceAtMost(paddedWidth)
             val dst = Mat()
-            Imgproc.resize(rgb, dst, Size(newW.toDouble(), FIXED_HEIGHT.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
-            rgb.release()
+            Imgproc.resize(crop, dst, Size(newW.toDouble(), FIXED_HEIGHT.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
             resizedMats.add(dst)
+            paddedWidths.add(paddedWidth)
         }
 
-        // Convert to float and normalize: (x / 255 - 0.5) / 0.5 = x / 127.5 - 1
         val floatMats = mutableListOf<Mat>()
         for (mat in resizedMats) {
             val floatMat = Mat(mat.rows(), mat.cols(), CvType.CV_32FC3)
             mat.convertTo(floatMat, CvType.CV_32F)
-            // Use Scalar with all 3 channels set — single-value Scalar only sets val[0]!
-            Core.divide(floatMat, org.opencv.core.Scalar(127.5, 127.5, 127.5), floatMat)
-            Core.subtract(floatMat, org.opencv.core.Scalar(1.0, 1.0, 1.0), floatMat)
+            Core.divide(floatMat, org.opencv.core.Scalar(255.0, 255.0, 255.0), floatMat)
+            Core.subtract(floatMat, org.opencv.core.Scalar(0.5, 0.5, 0.5), floatMat)
+            Core.divide(floatMat, org.opencv.core.Scalar(0.5, 0.5, 0.5), floatMat)
 
             floatMats.add(floatMat)
             mat.release()  // Release resized mat
         }
         resizedMats.clear()
 
-        val maxW = floatMats.maxOf { it.cols() }
+        val maxW = paddedWidths.max()
         val n = floatMats.size
 
-        // Pad to max width
         val paddedMats = mutableListOf<Mat>()
         for (mat in floatMats) {
             if (mat.cols() == maxW) {

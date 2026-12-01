@@ -114,6 +114,8 @@ Temel bağımlılıklar: `material_ui`, `image_picker`, `google_mlkit_text_recog
 
 Testler arayüz/controller akışlarını, metin biçimlendirmeyi, cümle bölmeyi ve gerçek SQLite üzerinde veritabanı işlemlerini kapsar. Sahte OCR/TTS servisleriyle geçen testler, gerçek motor veya cihaz davranışının doğrulandığı anlamına gelmez.
 
+Android OCR ön işleme testleri, PaddleX 3.7.2 ile üretilmiş referans tensorlarını kullanır. Test verilerini yenilemek için ayrı bir Python ortamında PaddleX ve OpenCV kurularak `tool/generate_paddle_preprocess_fixtures.py` çalıştırılabilir.
+
 ## Sınırlamalar
 
 - OCR, Türkçe karakterleri, dipnotları ve kaynak numaralarını yanlış okuyabilir. Otomatik yazım düzeltme yoktur.

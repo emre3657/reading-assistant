@@ -65,8 +65,22 @@ object DetPreprocessor {
             src
         }
 
-        val resized = ImageUtils.resizeToMultipleOf32(input, limitSideLen, limitType, maxSideLimit)
-        if (input !== src) input.release()
+        val padded = if (originalH + originalW < 64) {
+            Mat().also {
+                Core.copyMakeBorder(
+                    input, it, 0, maxOf(32 - originalH, 0), 0, maxOf(32 - originalW, 0),
+                    Core.BORDER_CONSTANT, Scalar.all(0.0),
+                )
+            }
+        } else {
+            null
+        }
+        val resized = try {
+            ImageUtils.resizeToMultipleOf32(padded ?: input, limitSideLen, limitType, maxSideLimit)
+        } finally {
+            padded?.release()
+            if (input !== src) input.release()
+        }
 
         val h = resized.rows()
         val w = resized.cols()
