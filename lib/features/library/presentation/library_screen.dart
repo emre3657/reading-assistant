@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../image_import/presentation/image_import_controller.dart';
 import '../../image_import/services/image_picker_service.dart';
 import '../../image_import/services/image_rotation_service.dart';
 import '../../image_import/services/text_recognition_service.dart';
@@ -9,6 +8,7 @@ import '../../listening/presentation/reading_preferences.dart';
 import '../data/document_store.dart';
 import '../data/saved_document.dart';
 import '../data/turkish_text.dart';
+import '../../image_import/presentation/image_import_screen.dart';
 import 'document_contents_screen.dart';
 import 'document_details_dialog.dart';
 import 'categories_screen.dart';
@@ -45,6 +45,7 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   late Future<List<SavedDocument>> _documents;
   final _searchController = TextEditingController();
+  final _listScroll = ScrollController();
   bool _opening = false;
   bool _deleting = false;
   int? _deletingId;
@@ -74,6 +75,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _listScroll.dispose();
     super.dispose();
   }
 
@@ -205,6 +207,57 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } finally {
       if (mounted) setState(() => _opening = false);
     }
+  }
+
+  Future<void> _createDocument() async {
+    if (_busy || _selecting) return;
+    setState(() => _opening = true);
+    final preferences = ReadingPreferencesScope.maybeOf(context);
+    final offset = _listScroll.hasClients ? _listScroll.offset : 0.0;
+    final category = _selectedCategories.length == 1
+        ? DocumentCategory(_selectedCategories.first, _selectedCategories.first)
+        : null;
+    int? saved;
+    try {
+      saved = await Navigator.of(context).push<int>(
+        MaterialPageRoute(
+          builder: (context) {
+            final screen = ImageImportScreen(
+              createFromLibrary: true,
+              initialCategory: category,
+              store: _store,
+              speechService: widget.speechService,
+              pickerService: widget.pickerService,
+              textRecognitionService: widget.textRecognitionService,
+              rotationService: widget.rotationService,
+              previewImageBuilder: widget.previewImageBuilder,
+            );
+            return preferences == null
+                ? screen
+                : ReadingPreferencesScope(
+                    preferences: preferences,
+                    child: screen,
+                  );
+          },
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+    if (!mounted || saved == null) return;
+    _reload();
+    try {
+      await _documents;
+    } catch (_) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _listScroll.hasClients) {
+        _listScroll.jumpTo(
+          offset.clamp(0.0, _listScroll.position.maxScrollExtent),
+        );
+      }
+    });
   }
 
   Future<void> _open(SavedDocument document) async {
@@ -494,6 +547,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (!didPop && _selecting && !_busy) _exitSelection();
           },
           child: Scaffold(
+            floatingActionButton: _selecting
+                ? null
+                : FloatingActionButton.extended(
+                    key: const ValueKey('new-document'),
+                    onPressed: _busy ? null : _createDocument,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Yeni kayıt'),
+                  ),
             appBar: _selecting
                 ? selectionAppBar(
                     count: _selectedIds.length,
@@ -708,6 +769,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     return ListView.separated(
+      controller: _listScroll,
+      padding: const EdgeInsets.only(bottom: 88),
       itemCount: filtered.length,
       separatorBuilder: (context, index) => const Divider(height: 1),
       itemBuilder: (context, index) {

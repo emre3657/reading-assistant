@@ -20,6 +20,7 @@ import '../../library/presentation/library_screen.dart';
 import '../../library/presentation/backup_screen.dart';
 import '../../library/presentation/save_document_dialog.dart';
 import '../../library/data/document_store.dart';
+import '../../library/data/saved_document.dart';
 import '../../library/data/page_ocr_layout.dart';
 
 import '../services/image_picker_service.dart';
@@ -56,6 +57,8 @@ class ImageImportScreen extends StatefulWidget {
     this.batchPageNumber,
     this.batchTextValidated = false,
     this.backupFileService = const BackupFileService(),
+    this.createFromLibrary = false,
+    this.initialCategory,
   });
 
   final ImagePickerService pickerService;
@@ -85,6 +88,11 @@ class ImageImportScreen extends StatefulWidget {
   final int? batchPageNumber;
   final bool batchTextValidated;
   final BackupFileService backupFileService;
+
+  /// Creates a new document on a route pushed from the library and pops with
+  /// a result once saved.
+  final bool createFromLibrary;
+  final DocumentCategory? initialCategory;
 
   @override
   State<ImageImportScreen> createState() => _ImageImportScreenState();
@@ -141,6 +149,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       (widget.batchTextValidated || _controller.hasEncounteredEmptyOcr) &&
       _controller.textController.text.trim().isEmpty;
 
+  bool get _creating => widget.createFromLibrary;
   bool get _addingPage =>
       widget.onSavePage != null || widget.onSavePageWithLayout != null;
   DocumentStore get _store =>
@@ -559,12 +568,13 @@ class _ImageImportScreenState extends State<ImageImportScreen>
             onSavePagesWithLayouts: widget.onSavePagesWithLayouts,
             documentTitle: widget.pageDocumentTitle,
             initialController: initialController,
+            initialCategory: widget.initialCategory,
           ),
         ),
       ),
     );
     if (!mounted || savedCount == null) return;
-    if (_addingPage) {
+    if (_addingPage || _creating) {
       await _closePage(savedCount);
     } else {
       ScaffoldMessenger.of(context)
@@ -916,11 +926,16 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         builder: (context) => SaveDocumentDialog(
           text: text,
           ocrLayout: _controller.pageOcrLayoutFor(text),
+          initialCategory: widget.initialCategory,
           store: _store,
         ),
       );
 
       if (!mounted || saved != true) return;
+      if (_creating) {
+        await _closePage(1);
+        return;
+      }
 
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Metin kaydedildi.')));
@@ -974,7 +989,10 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   }
 
   Future<void> _requestPageExit() async {
-    if (!_addingPage || _pageLocked || _controller.isBusy || _allowPagePop) {
+    if (!(_addingPage || _creating) ||
+        _pageLocked ||
+        _controller.isBusy ||
+        _allowPagePop) {
       return;
     }
     setState(() => _pageExitInProgress = true);
@@ -1020,7 +1038,12 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         );
         if (!mounted || choice == null || choice == 'continue') return;
         if (choice == 'save') {
-          await _persistPage();
+          if (_creating) {
+            setState(() => _pageExitInProgress = false);
+            await _saveDocument();
+          } else {
+            await _persistPage();
+          }
           return;
         }
       }
@@ -1135,7 +1158,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
               (!_controller.textController.selection.isValid ||
                   _controller.textController.selection.isCollapsed) &&
               (_preferences?.ready ?? false);
-          return GuideHost(
+          final guided = GuideHost(
             offers: [
               GuideOffer(
                 group: GuideGroup.home,
@@ -1178,6 +1201,14 @@ class _ImageImportScreenState extends State<ImageImportScreen>
               ),
             ],
             child: screen,
+          );
+          if (!_creating) return guided;
+          return PopScope(
+            canPop: _allowPagePop,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) unawaited(_requestPageExit());
+            },
+            child: guided,
           );
         }
         return PopScope(
@@ -1235,6 +1266,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     final listeningTransitioning = _listeningTransitioning;
     final isHome =
         !widget.returnText && !_addingPage && widget.batchController == null;
+    final homeTitle = _creating ? 'Yeni kayıt' : 'Okuma Asistanı';
     final media = MediaQuery.of(context);
     double? homeToolbarHeight;
     int? homeTitleLines;
@@ -1249,7 +1281,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
           ((ModalRoute.of(context)?.canPop ?? false) ? kToolbarHeight : 0);
       final title = TextPainter(
         text: TextSpan(
-          text: 'Okuma Asistanı',
+          text: homeTitle,
           style:
               Theme.of(context).appBarTheme.titleTextStyle ??
               Theme.of(context).textTheme.titleLarge,
@@ -1285,9 +1317,9 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                 child: scrollHomeTitle
                     ? SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Text('Okuma Asistanı', maxLines: homeTitleLines),
+                        child: Text(homeTitle, maxLines: homeTitleLines),
                       )
-                    : Text('Okuma Asistanı', maxLines: homeTitleLines),
+                    : Text(homeTitle, maxLines: homeTitleLines),
               )
             : Text(
                 widget.batchController != null
@@ -1360,7 +1392,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                   ? null
                   : _saveDocument,
             ),
-          if (isHome)
+          if (isHome && !_creating)
             IconButton(
               tooltip: 'Kayıtlarım',
               icon: const Icon(Icons.library_books_outlined),

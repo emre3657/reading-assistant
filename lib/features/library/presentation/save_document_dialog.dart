@@ -14,6 +14,7 @@ class SaveDocumentDialog extends StatefulWidget {
     this.pages,
     this.ocrLayout,
     this.pageOcrLayouts,
+    this.initialCategory,
   });
 
   final String text;
@@ -21,6 +22,7 @@ class SaveDocumentDialog extends StatefulWidget {
   final PageOcrLayout? ocrLayout;
   final List<PageOcrLayout?>? pageOcrLayouts;
   final DocumentStore? store;
+  final DocumentCategory? initialCategory;
 
   @override
   State<SaveDocumentDialog> createState() => _SaveDocumentDialogState();
@@ -30,7 +32,8 @@ class _SaveDocumentDialogState extends State<SaveDocumentDialog> {
   final _formKey = GlobalKey<FormState>();
   final _titleController = TextEditingController();
 
-  DocumentCategory _category = DocumentCategory.note;
+  late DocumentCategory _category =
+      widget.initialCategory ?? DocumentCategory.note;
   bool _saving = false;
   bool _categoriesReady = false;
   String? _error;

@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../library/data/document_store.dart';
 import '../../library/data/page_ocr_layout.dart';
+import '../../library/data/saved_document.dart';
 import '../../library/presentation/save_document_dialog.dart';
 import '../../listening/services/speech_service.dart';
 import '../../listening/presentation/reading_preferences.dart';
@@ -29,6 +30,7 @@ class MultiPageScreen extends StatefulWidget {
     this.onSavePagesWithLayouts,
     this.documentTitle,
     this.initialController,
+    this.initialCategory,
   });
 
   final List<XFile> files;
@@ -43,6 +45,7 @@ class MultiPageScreen extends StatefulWidget {
   onSavePagesWithLayouts;
   final String? documentTitle;
   final ImageImportController? initialController;
+  final DocumentCategory? initialCategory;
 
   @override
   State<MultiPageScreen> createState() => _MultiPageScreenState();
@@ -343,6 +346,7 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
             text: texts.first,
             pages: texts,
             pageOcrLayouts: ocrLayouts,
+            initialCategory: widget.initialCategory,
             store: _store,
           ),
         );

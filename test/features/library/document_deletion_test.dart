@@ -241,7 +241,10 @@ void main() {
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await _showLibrary(tester, _FakeStore([_document(1, 'Bir')]));
-      await tester.longPress(find.byKey(const ValueKey('document-1')));
+      // The extended button covers the only row in this very short viewport.
+      await tester.tap(find.byTooltip('Kayıtlarım menüsü'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kayıt seç'));
       await tester.pumpAndSettle();
       expect(find.text('Tümünü seç'), findsOneWidget);
       expect(tester.takeException(), isNull);
