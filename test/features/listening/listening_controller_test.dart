@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/listening/presentation/listening_controller.dart';
 import 'package:reading_assistant/features/listening/services/speech_service.dart';
+import 'package:reading_assistant/features/listening/services/sentence_splitter.dart';
 
 import 'fake_speech_service.dart';
 
@@ -64,6 +65,151 @@ void main() {
     expect(controller.isActive, isFalse);
     expect(controller.message, 'Okuma tamamlandı.');
   });
+
+  test(
+    'excludes approved source ranges without shifting sentence or word offsets',
+    () async {
+      final text = 'Üst bilgi.\nGövde cümlesi.';
+      final headerEnd = text.indexOf('\n');
+      final bodyStart = headerEnd + 1;
+      final started = <int>[];
+      final listening = ListeningController(
+        speechService: speech,
+        onSentenceStarted: started.add,
+      );
+      addTearDown(listening.dispose);
+
+      final run = listening.start(
+        text,
+        excludedRanges: [SentenceSpan(0, headerEnd)],
+      );
+      await pumpEventQueue();
+
+      expect(speech.spoken, ['Gövde cümlesi.']);
+      expect(started, [1]);
+      expect(listening.sentenceForText(text), splitSentences(text).last);
+      expect(listening.excludedRangesForText(text), [
+        SentenceSpan(0, headerEnd),
+      ]);
+      speech.progress(0, 5);
+      expect(
+        listening.wordProgress.value,
+        SentenceSpan(bodyStart, bodyStart + 5),
+      );
+
+      speech.finishCurrent();
+      await run;
+      expect(listening.status, ListeningStatus.completed);
+    },
+  );
+
+  test(
+    'excludes a range inside a sentence and keeps progress at source offsets',
+    () async {
+      const text = 'Kısa üst bilgi ile ana cümle.';
+      final excludedStart = text.indexOf('üst');
+      final excludedEnd = excludedStart + 'üst bilgi'.length;
+      final run = controller.start(
+        text,
+        excludedRanges: [SentenceSpan(excludedStart, excludedEnd)],
+      );
+      await pumpEventQueue();
+
+      expect(speech.spoken, [text.substring(0, excludedStart)]);
+      speech.finishCurrent();
+      await pumpEventQueue();
+      expect(speech.spoken, [
+        text.substring(0, excludedStart),
+        text.substring(excludedEnd),
+      ]);
+      speech.progress(1, 4);
+      expect(
+        controller.wordForText(text),
+        SentenceSpan(excludedEnd + 1, excludedEnd + 4),
+      );
+      expect(controller.excludedRangesForText(text), [
+        SentenceSpan(excludedStart, excludedEnd),
+      ]);
+
+      speech.finishCurrent();
+      await run;
+      expect(controller.status, ListeningStatus.completed);
+    },
+  );
+
+  test('exclusion across a speech chunk boundary is never spoken', () async {
+    speech.setup = const SpeechSetup(
+      SpeechAvailability.ready,
+      maxInputLength: 10,
+    );
+    const text = '0123456789ABCDEFGHIJKLMN.';
+    const excluded = SentenceSpan(8, 14);
+    final run = controller.start(text, excludedRanges: [excluded]);
+    await pumpEventQueue();
+    expect(controller.excludedRangesForText(text), [excluded]);
+
+    while (controller.isActive) {
+      if (speech.isSpeaking) speech.finishCurrent();
+      await pumpEventQueue();
+    }
+    await run;
+
+    expect(
+      speech.spoken.join(),
+      '${text.substring(0, 8)}${text.substring(14)}',
+    );
+    expect(speech.spoken.every((chunk) => chunk.length <= 10), isTrue);
+    expect(controller.status, ListeningStatus.completed);
+  });
+
+  test('pause and resume reread only the current sentence', () async {
+    const text = 'Birinci. İkinci.';
+    final run = controller.start(text);
+    await pumpEventQueue();
+    expect(speech.spoken, ['Birinci. ']);
+
+    await controller.pause();
+    expect(controller.status, ListeningStatus.paused);
+    await controller.resume();
+    await pumpEventQueue();
+    expect(speech.spoken, ['Birinci. ', 'Birinci. ']);
+
+    speech.finishCurrent();
+    await pumpEventQueue();
+    expect(speech.spoken.last, 'İkinci.');
+    speech.finishCurrent();
+    await run;
+    expect(controller.status, ListeningStatus.completed);
+  });
+
+  test(
+    'next and previous sentence controls retain the original index',
+    () async {
+      const text = 'Birinci. İkinci. Üçüncü.';
+      final run = controller.start(text);
+      await pumpEventQueue();
+      expect(controller.currentSentence, 1);
+
+      await controller.nextSentence();
+      await pumpEventQueue();
+      expect(controller.currentSentence, 2);
+      expect(speech.spoken.last, 'İkinci. ');
+      await controller.nextSentence();
+      await pumpEventQueue();
+      expect(controller.currentSentence, 3);
+      expect(speech.spoken.last, 'Üçüncü.');
+      await controller.previousSentence();
+      await pumpEventQueue();
+      expect(controller.currentSentence, 2);
+      expect(speech.spoken.last, 'İkinci. ');
+
+      speech.finishCurrent();
+      await pumpEventQueue();
+      speech.finishCurrent();
+      await run;
+      expect(controller.status, ListeningStatus.completed);
+    },
+  );
 
   test('does not read empty or whitespace-only text', () async {
     await controller.start('');

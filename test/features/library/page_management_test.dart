@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/features/image_import/services/image_picker_service.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/reading_position.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/add_page_screen.dart';
@@ -72,6 +73,7 @@ class _PageStore extends FakePreferencesStore with FakeReadingPositions {
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     appendCalls++;
     appendedDocumentId = documentId;
@@ -92,6 +94,7 @@ class _PageStore extends FakePreferencesStore with FakeReadingPositions {
   Future<void> appendPages({
     required int documentId,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
     appendedDocumentId = documentId;
     await appendGate?.future;

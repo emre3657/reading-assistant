@@ -45,10 +45,17 @@ class AddPageScreen extends StatelessWidget {
       speechService: speechService,
       pageDocumentTitle: documentTitle,
       store: resolvedStore,
-      onSavePages: (texts) =>
-          resolvedStore.appendPages(documentId: documentId, texts: texts),
-      onSavePage: (text) async {
-        await resolvedStore.appendPage(documentId: documentId, text: text);
+      onSavePagesWithLayouts: (texts, ocrLayouts) => resolvedStore.appendPages(
+        documentId: documentId,
+        texts: texts,
+        ocrLayouts: ocrLayouts,
+      ),
+      onSavePageWithLayout: (text, ocrLayout) async {
+        await resolvedStore.appendPage(
+          documentId: documentId,
+          text: text,
+          ocrLayout: ocrLayout,
+        );
       },
     );
   }

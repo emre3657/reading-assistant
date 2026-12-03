@@ -12,6 +12,7 @@ import 'package:reading_assistant/features/image_import/services/ocr_result.dart
 import 'package:reading_assistant/features/image_import/services/text_recognition_service.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/presentation/add_page_screen.dart';
 
 import '../listening/fake_speech_service.dart';
@@ -51,6 +52,7 @@ class _Store extends DocumentStore with FakeReadingPositions {
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     calls++;
     owner = documentId;

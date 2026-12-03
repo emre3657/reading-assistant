@@ -13,6 +13,7 @@ TextSpan sentenceHighlightSpan({
   SentenceSpan? selectedSentence,
   bool neutralReading = false,
   TextRange? composing,
+  List<SentenceSpan> excludedRanges = const [],
 }) {
   (int, int)? contentRange(SentenceSpan? span) {
     if (span == null ||
@@ -45,6 +46,13 @@ TextSpan sentenceHighlightSpan({
     if (highlight != null) ...[highlight.$1, highlight.$2],
     if (spokenWord != null) ...[spokenWord.$1, spokenWord.$2],
     if (selected != null) ...[selected.$1, selected.$2],
+    for (final excluded in excludedRanges)
+      if (excluded.start >= 0 &&
+          excluded.end > excluded.start &&
+          excluded.end <= text.length) ...[
+        excluded.start,
+        excluded.end,
+      ],
   };
   if (composing != null &&
       composing.isValid &&
@@ -61,6 +69,14 @@ TextSpan sentenceHighlightSpan({
       end <= spokenWord.$2 &&
       start >= highlight.$1 &&
       end <= highlight.$2;
+  bool isExcluded(int start, int end) => excludedRanges.any(
+    (range) =>
+        range.start >= 0 &&
+        range.end > range.start &&
+        range.end <= text.length &&
+        start >= range.start &&
+        end <= range.end,
+  );
   return TextSpan(
     style: style,
     children: [
@@ -68,7 +84,9 @@ TextSpan sentenceHighlightSpan({
         TextSpan(
           text: text.substring(points[i], points[i + 1]),
           style: TextStyle(
-            backgroundColor: isSpokenWord(points[i], points[i + 1])
+            backgroundColor: isExcluded(points[i], points[i + 1])
+                ? null
+                : isSpokenWord(points[i], points[i + 1])
                 ? wordColor
                 : highlight != null &&
                       points[i] >= highlight.$1 &&
@@ -155,6 +173,7 @@ class HighlightingTextEditingController extends TextEditingController {
       word: _listening?.wordForText(text),
       selectedSentence: selected,
       neutralReading: neutralReading,
+      excludedRanges: _listening?.excludedRangesForText(text) ?? const [],
       composing: withComposing && value.isComposingRangeValid
           ? value.composing
           : null,

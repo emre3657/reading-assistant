@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/reading_preferences.dart';
@@ -20,6 +21,9 @@ class _Store extends DocumentStore with FakeReadingPositions {
 
   @override
   Future<List<DocumentPage>> pages(int documentId) async => pagesList;
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {

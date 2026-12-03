@@ -5,6 +5,7 @@ import 'fake_reading_positions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/library_screen.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
@@ -21,6 +22,9 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   bool updateResult = true;
   Object? updateError;
   Completer<void>? updateGate;
+  Completer<void>? headerDecisionsGate;
+  List<DocumentPage>? pagesOverride;
+  int headerDecisionsCalls = 0;
 
   final updates =
       <({int id, String title, DocumentCategory category, String text})>[];
@@ -64,6 +68,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
 
   @override
   Future<List<DocumentPage>> pages(int documentId) async {
+    if (pagesOverride case final pages?) return pages;
     final document = await getDocument(documentId);
     return document == null
         ? []
@@ -75,6 +80,13 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
               text: document.text,
             ),
           ];
+  }
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async {
+    headerDecisionsCalls++;
+    await headerDecisionsGate?.future;
+    return [];
   }
 
   @override
@@ -154,6 +166,9 @@ Future<void> _show(
   VoidCallback? onUpdated,
   Size size = const Size(800, 1600),
   double textScale = 1,
+  int? pageId,
+  int? pageNumber,
+  bool disableAnimations = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -163,8 +178,10 @@ Future<void> _show(
   await tester.pumpWidget(
     MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+          disableAnimations: disableAnimations,
+        ),
         child: child!,
       ),
       home: Builder(
@@ -178,6 +195,8 @@ Future<void> _show(
                     store: store,
                     speechService: speech,
                     onUpdated: onUpdated,
+                    pageId: pageId,
+                    pageNumber: pageNumber,
                   ),
                 ),
               ),
@@ -215,6 +234,95 @@ Future<void> _startReading(WidgetTester tester) async {
 }
 
 void main() {
+  group('pending listening start', () {
+    FakeDocumentStore blockedStore({bool twoPages = false}) {
+      final store = FakeDocumentStore([_doc()])
+        ..headerDecisionsGate = Completer<void>();
+      if (twoPages) {
+        store.pagesOverride = const [
+          DocumentPage(id: 701, documentId: 7, position: 0, text: _initialText),
+          DocumentPage(id: 702, documentId: 7, position: 1, text: _initialText),
+        ];
+      }
+      return store;
+    }
+
+    testWidgets('stop cancels a start waiting for saved decisions', (
+      tester,
+    ) async {
+      final store = blockedStore();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, disableAnimations: true);
+      await tester.tap(_button('Sesli oku'));
+      await tester.pump();
+      expect(store.headerDecisionsCalls, 1);
+
+      await _openPlaybackMenu(tester);
+      await tester.tap(find.text('Durdur'));
+      await tester.pumpAndSettle();
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(speech.spoken, isEmpty);
+    });
+
+    testWidgets('a rapid repeated start tap invalidates the first request', (
+      tester,
+    ) async {
+      final store = blockedStore();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, disableAnimations: true);
+
+      await tester.tap(_button('Sesli oku'));
+      await tester.tap(_button('Sesli oku'));
+      await tester.pumpAndSettle();
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(speech.spoken, isEmpty);
+    });
+
+    testWidgets('entering edit mode cancels a pending start', (tester) async {
+      final store = blockedStore();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, disableAnimations: true);
+      await tester.tap(_button('Sesli oku'));
+      await tester.pump();
+
+      await _enterEdit(tester);
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(_textField, findsOneWidget);
+      expect(speech.spoken, isEmpty);
+    });
+
+    testWidgets('page identity cancels a pending start for identical text', (
+      tester,
+    ) async {
+      final store = blockedStore(twoPages: true);
+      final speech = FakeSpeechService();
+      await _show(
+        tester,
+        store,
+        speech,
+        pageId: 701,
+        pageNumber: 1,
+        disableAnimations: true,
+      );
+      await tester.tap(_button('Sesli oku'));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(speech.spoken, isEmpty);
+    });
+  });
+
   group('reading mode', () {
     testWidgets('opens in reading mode with the saved text', (tester) async {
       final store = FakeDocumentStore([_doc()]);

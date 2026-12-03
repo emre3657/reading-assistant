@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/app.dart';
 import 'package:reading_assistant/features/listening/services/speech_service.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/presentation/save_document_dialog.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 
@@ -55,6 +56,7 @@ class _HomeStore extends FakePreferencesStore {
     required String title,
     required DocumentCategory category,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     documents.add(
       SavedDocument(

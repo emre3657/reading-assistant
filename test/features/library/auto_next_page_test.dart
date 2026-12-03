@@ -8,7 +8,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/reading_position.dart';
+import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/library/presentation/page_navigation_bar.dart';
@@ -30,6 +32,7 @@ class _Store extends DocumentStore with FakeReadingPositions {
   Completer<void>? pagesGate;
   int pagesCalls = 0;
   int updateCalls = 0;
+  List<HeaderDecision> savedDecisions = [];
 
   @override
   Future<void> completeReadingPage({
@@ -50,6 +53,10 @@ class _Store extends DocumentStore with FakeReadingPositions {
   }
 
   @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async =>
+      savedDecisions;
+
+  @override
   Future<bool> updatePageText({
     required int documentId,
     required int pageId,
@@ -62,6 +69,46 @@ class _Store extends DocumentStore with FakeReadingPositions {
 
 DocumentPage _page(int id, int position, String text) =>
     DocumentPage(id: id, documentId: 7, position: position, text: text);
+
+DocumentPage _pageWithHeader(int id, int position, String text) {
+  const header = 'Tekrarlanan üst satır.';
+  final headerStart = text.indexOf(header);
+  final bodyStart = headerStart + header.length + 1;
+  return DocumentPage(
+    id: id,
+    documentId: 7,
+    position: position,
+    text: text,
+    ocrLayout: PageOcrLayout(
+      sourceText: text,
+      mappedText: text,
+      imageWidth: 1000,
+      imageHeight: 1000,
+      lines: [
+        PageOcrLine(
+          text: header,
+          blockIndex: 0,
+          left: 40,
+          top: 20,
+          right: 460,
+          bottom: 50,
+          textStart: headerStart,
+          textEnd: headerStart + header.length,
+        ),
+        PageOcrLine(
+          text: text.substring(bodyStart),
+          blockIndex: 1,
+          left: 40,
+          top: 220,
+          right: 900,
+          bottom: 260,
+          textStart: bodyStart,
+          textEnd: text.length,
+        ),
+      ],
+    ),
+  );
+}
 
 // Positions have gaps and ids are not in order on purpose.
 List<DocumentPage> _threePages() => [
@@ -1033,6 +1080,40 @@ void main() {
       await _openMore(tester);
       expect(_switchOn(tester), isTrue, reason: 'preference kept');
       expect(store.updateCalls, 0);
+    });
+
+    testWidgets('automatic next page applies its approved header exclusion', (
+      tester,
+    ) async {
+      final pages = [
+        _pageWithHeader(30, 0, 'Tekrarlanan üst satır. İlk sayfa.'),
+        _pageWithHeader(10, 4, 'Tekrarlanan üst satır. İkinci sayfa.'),
+      ];
+      final store = _Store(pages);
+      final candidate = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: const [],
+      ).candidates.single.decision;
+      store.savedDecisions = [
+        HeaderDecision(
+          key: candidate.key,
+          kind: candidate.kind,
+          label: candidate.label,
+          excluded: true,
+        ),
+      ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech);
+      await _turnOn(tester);
+
+      await _read(tester);
+      expect(speech.spoken.single, contains('İlk sayfa.'));
+      expect(speech.spoken.join(), isNot(contains('Tekrarlanan üst satır.')));
+      await _finish(tester, speech);
+
+      expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+      expect(speech.spoken.last, contains('İkinci sayfa.'));
+      expect(speech.spoken.join(), isNot(contains('Tekrarlanan üst satır.')));
     });
 
     testWidgets('keeps the speed across pages', (tester) async {

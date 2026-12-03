@@ -10,12 +10,14 @@ import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/add_page_screen.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/reading_preferences.dart';
 import 'package:reading_assistant/features/listening/presentation/listening_controller.dart';
 import 'package:reading_assistant/features/listening/presentation/sentence_highlight.dart';
+import 'package:reading_assistant/features/listening/services/sentence_splitter.dart';
 
 import '../image_import/test_doubles.dart';
 import '../library/fake_reading_positions.dart';
@@ -34,9 +36,13 @@ class _Store extends DocumentStore with FakeReadingPositions {
   Future<List<DocumentPage>> pages(int documentId) async => pagesList;
 
   @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
+
+  @override
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     savedOwner = documentId;
     savedText = text;
@@ -141,6 +147,39 @@ void main() {
     await tester.pump();
     expect(_highlighted(_editableSpan(tester)), isEmpty);
     expect(listening.sentenceForText(controller.text), isNull);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    listening.dispose();
+  });
+
+  testWidgets('approved header text is not highlighted during playback', (
+    tester,
+  ) async {
+    final text = 'Üst bilgi.\nGövde cümlesi.';
+    final headerEnd = text.indexOf('\n');
+    final speech = FakeSpeechService();
+    final listening = ListeningController(speechService: speech);
+    final controller = HighlightingTextEditingController()
+      ..attachListening(listening)
+      ..text = text;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: TextField(controller: controller)),
+      ),
+    );
+    unawaited(
+      listening.start(text, excludedRanges: [SentenceSpan(0, headerEnd)]),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final highlighted = _highlighted(_editableSpan(tester));
+    expect(highlighted, isNotEmpty);
+    expect(highlighted.every((range) => range.$1 >= headerEnd), isTrue);
+    expect(speech.spoken, ['Gövde cümlesi.']);
+
+    speech.finishCurrent();
+    await tester.pump();
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
     listening.dispose();

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_schema.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/document_details_dialog.dart';
 import 'package:reading_assistant/features/library/presentation/library_screen.dart';
@@ -105,6 +106,7 @@ class _Store extends DocumentStore with FakeReadingPositions {
     required String title,
     required DocumentCategory category,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     document = SavedDocument(
       id: 1,

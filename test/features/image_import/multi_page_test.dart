@@ -14,6 +14,7 @@ import 'package:reading_assistant/features/image_import/presentation/multi_page_
 import 'package:reading_assistant/features/image_import/presentation/widgets/image_preview.dart';
 import 'package:reading_assistant/features/image_import/services/image_picker_service.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/add_page_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/reading_preferences.dart';
@@ -86,6 +87,7 @@ class _BatchStore extends DocumentStore {
     required String title,
     required DocumentCategory category,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
     this.title = title;
     this.category = category;
@@ -97,6 +99,7 @@ class _BatchStore extends DocumentStore {
   Future<void> appendPages({
     required int documentId,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
     owner = documentId;
     this.texts = texts;

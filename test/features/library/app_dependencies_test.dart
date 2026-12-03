@@ -11,6 +11,7 @@ import 'package:reading_assistant/features/image_import/presentation/multi_page_
 import 'package:reading_assistant/features/image_import/services/image_picker_service.dart';
 import 'package:reading_assistant/features/library/data/backup_data.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/backup_screen.dart';
 import 'package:reading_assistant/features/library/presentation/library_screen.dart';
@@ -59,6 +60,7 @@ class _Store extends FakePreferencesStore with FakeReadingPositions {
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     final page = DocumentPage(
       id: 10 + storedPages.length,
@@ -74,6 +76,7 @@ class _Store extends FakePreferencesStore with FakeReadingPositions {
   Future<void> appendPages({
     required int documentId,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
     for (final text in texts) {
       await appendPage(documentId: documentId, text: text);

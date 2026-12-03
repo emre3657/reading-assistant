@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'saved_document.dart';
 import 'turkish_text.dart';
 
-const documentDatabaseVersion = 15;
+const documentDatabaseVersion = 16;
 
 const createInstallationSettingsSql = '''
 CREATE TABLE IF NOT EXISTS installation_settings (
@@ -105,6 +105,39 @@ CREATE TABLE pages (
 )
 ''';
 
+const createPageOcrLayoutSql = '''
+CREATE TABLE page_ocr_layout (
+  page_id INTEGER PRIMARY KEY,
+  image_width INTEGER NOT NULL CHECK (image_width > 0),
+  image_height INTEGER NOT NULL CHECK (image_height > 0),
+  source_text TEXT NOT NULL,
+  mapped_text TEXT,
+  lines_json TEXT NOT NULL,
+  FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
+)
+''';
+
+const invalidatePageOcrMappingSql = '''
+CREATE TRIGGER invalidate_page_ocr_mapping
+AFTER UPDATE OF text ON pages
+WHEN OLD.text != NEW.text
+BEGIN
+  UPDATE page_ocr_layout SET mapped_text = NULL WHERE page_id = OLD.id;
+END
+''';
+
+const createDocumentHeaderDecisionsSql = '''
+CREATE TABLE document_header_decisions (
+  document_id INTEGER NOT NULL,
+  candidate_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  excluded INTEGER NOT NULL CHECK (excluded IN (0, 1)),
+  PRIMARY KEY (document_id, candidate_key),
+  FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+)
+''';
+
 const createReadingPositionsSql = '''
 CREATE TABLE reading_positions (
   document_id INTEGER PRIMARY KEY,
@@ -176,6 +209,11 @@ Future<void> configureDocumentDatabase(Database database) async {
 Future<void> createDocumentSchema(Database database, int version) async {
   await database.execute(createDocumentsSql);
   await database.execute(createPagesSql);
+  if (version >= 16) {
+    await database.execute(createPageOcrLayoutSql);
+    await database.execute(invalidatePageOcrMappingSql);
+    await database.execute(createDocumentHeaderDecisionsSql);
+  }
   await database.execute(createReadingPositionsSql);
   await database.execute(invalidateReadingPositionSql);
   await database.execute(createReadingPreferencesSql);
@@ -281,5 +319,10 @@ Future<void> upgradeDocumentSchema(
   }
   if (oldVersion < 15 && newVersion >= 15) {
     await database.execute(createInstallationSettingsSql);
+  }
+  if (oldVersion < 16 && newVersion >= 16) {
+    await database.execute(createPageOcrLayoutSql);
+    await database.execute(invalidatePageOcrMappingSql);
+    await database.execute(createDocumentHeaderDecisionsSql);
   }
 }

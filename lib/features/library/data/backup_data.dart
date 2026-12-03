@@ -6,7 +6,7 @@ import '../../listening/services/sentence_splitter.dart';
 import 'document_schema.dart';
 
 const backupFormat = 'reading-assistant';
-const backupVersion = 1;
+const backupVersion = 2;
 
 Future<BackupData> validateBackupTables(Map tables) =>
     Isolate.run(() => BackupData.fromTables(tables));
@@ -23,6 +23,21 @@ const backupColumns = <String, Map<String, Type>>{
     'created_at': int,
   },
   'pages': {'id': int, 'document_id': int, 'position': int, 'text': String},
+  'page_ocr_layout': {
+    'page_id': int,
+    'image_width': int,
+    'image_height': int,
+    'source_text': String,
+    'mapped_text': String,
+    'lines_json': String,
+  },
+  'document_header_decisions': {
+    'document_id': int,
+    'candidate_key': String,
+    'kind': String,
+    'label': String,
+    'excluded': int,
+  },
   'reading_positions': {
     'document_id': int,
     'page_id': int,
@@ -75,22 +90,47 @@ class BackupData {
     final Object? decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map ||
         decoded['format'] != backupFormat ||
-        decoded['version'] != backupVersion ||
+        !{1, backupVersion}.contains(decoded['version']) ||
         decoded['version'] is! int ||
         decoded.length != 3 ||
         decoded['data'] is! Map) {
       throw const FormatException('Unsupported backup format.');
     }
-    return fromTables(decoded['data'] as Map);
+    return fromTables(
+      decoded['data'] as Map,
+      version: decoded['version'] as int,
+    );
   }
 
-  static BackupData fromTables(Map raw) {
-    if (raw.length != backupColumns.length ||
-        !backupColumns.keys.every(raw.containsKey)) {
+  static BackupData fromTables(Map raw, {int? version}) {
+    final legacyKeys = backupColumns.keys
+        .where(
+          (key) =>
+              key != 'page_ocr_layout' && key != 'document_header_decisions',
+        )
+        .toSet();
+    if (raw.keys.any((key) => key is! String)) {
+      throw const FormatException('Invalid table name.');
+    }
+    final rawKeys = raw.keys.cast<String>().toSet();
+    final isLegacy =
+        rawKeys.length == legacyKeys.length && rawKeys.containsAll(legacyKeys);
+    final isCurrent =
+        rawKeys.length == backupColumns.length &&
+        rawKeys.containsAll(backupColumns.keys);
+    if ((!isLegacy && !isCurrent) ||
+        (version == 1 && !isLegacy) ||
+        (version == backupVersion && !isCurrent)) {
       throw const FormatException('Missing backup tables.');
     }
     final tables = <String, List<Map<String, Object?>>>{};
     for (final entry in backupColumns.entries) {
+      if (isLegacy &&
+          (entry.key == 'page_ocr_layout' ||
+              entry.key == 'document_header_decisions')) {
+        tables[entry.key] = [];
+        continue;
+      }
       final value = raw[entry.key];
       if (value is! List) throw const FormatException('Invalid table.');
       final rows = <Map<String, Object?>>[];
@@ -117,13 +157,23 @@ class BackupData {
         }
         final row = <String, Object?>{};
         for (final column in entry.value.entries) {
+          if (!item.containsKey(column.key) &&
+              !(entry.key == 'reading_preferences' &&
+                  optionalDefaults.containsKey(column.key))) {
+            throw const FormatException('Missing field.');
+          }
           final field =
               entry.key == 'reading_preferences' &&
                   !item.containsKey(column.key)
               ? optionalDefaults[column.key]
               : item[column.key];
-          if ((column.value == int && field is! int) ||
-              (column.value == String && field is! String)) {
+          final nullableMappedText =
+              entry.key == 'page_ocr_layout' &&
+              column.key == 'mapped_text' &&
+              field == null;
+          if (!nullableMappedText &&
+              ((column.value == int && field is! int) ||
+                  (column.value == String && field is! String))) {
             throw const FormatException('Invalid field.');
           }
           row[column.key] = field;
@@ -204,6 +254,68 @@ class BackupData {
         throw const FormatException('Invalid page.');
       }
       pages[id] = row;
+    }
+    final layoutPages = <int>{};
+    for (final row in tables['page_ocr_layout']!) {
+      final pageId = row['page_id'] as int;
+      final page = pages[pageId];
+      final width = row['image_width'] as int;
+      final height = row['image_height'] as int;
+      if (page == null ||
+          !layoutPages.add(pageId) ||
+          width <= 0 ||
+          height <= 0) {
+        throw const FormatException('Invalid OCR layout.');
+      }
+      final mappedText = row['mapped_text'];
+      if (mappedText != null && mappedText != page['text']) {
+        throw const FormatException('Invalid OCR text mapping.');
+      }
+      final lines = jsonDecode(row['lines_json']! as String);
+      if (lines is! List) throw const FormatException('Invalid OCR lines.');
+      for (final item in lines) {
+        if (item is! Map ||
+            item['text'] is! String ||
+            item['blockIndex'] is! int ||
+            item['left'] is! num ||
+            item['top'] is! num ||
+            item['right'] is! num ||
+            item['bottom'] is! num) {
+          throw const FormatException('Invalid OCR line.');
+        }
+        final start = item['textStart'];
+        final end = item['textEnd'];
+        if ((start == null) != (end == null) ||
+            (start != null && (start is! int || end is! int))) {
+          throw const FormatException('Invalid OCR text range.');
+        }
+        if (mappedText != null && start != null) {
+          final lineStart = start as int;
+          final lineEnd = end as int;
+          final lineText = (item['text'] as String).trim();
+          if (lineStart < 0 ||
+              lineEnd <= lineStart ||
+              lineEnd > page['text'].toString().length ||
+              (page['text'] as String).substring(lineStart, lineEnd) !=
+                  lineText) {
+            throw const FormatException('Invalid OCR text range.');
+          }
+        }
+      }
+    }
+    final decisions = <(int, String)>{};
+    for (final row in tables['document_header_decisions']!) {
+      if (!documents.contains(row['document_id']) ||
+          (row['candidate_key'] as String).isEmpty ||
+          !{'header', 'page_number'}.contains(row['kind']) ||
+          (row['label'] as String).trim().isEmpty ||
+          !{0, 1}.contains(row['excluded']) ||
+          !decisions.add((
+            row['document_id'] as int,
+            row['candidate_key'] as String,
+          ))) {
+        throw const FormatException('Invalid header decision.');
+      }
     }
     for (final table in ['reading_positions', 'bookmarks']) {
       final owners = <int>{};

@@ -75,6 +75,7 @@ class ListeningController extends ChangeNotifier {
 
   String _text = '';
   List<SentenceSpan> _sentences = const [];
+  List<SentenceSpan> _excludedRanges = const [];
   int _chunkLength = preferredChunkLength;
   int _index = 0;
   final ValueNotifier<SentenceSpan?> wordProgress = ValueNotifier(null);
@@ -134,6 +135,9 @@ class ListeningController extends ChangeNotifier {
   SentenceSpan? wordForText(String displayedText) =>
       sentenceForText(displayedText) == null ? null : wordProgress.value;
 
+  List<SentenceSpan> excludedRangesForText(String displayedText) =>
+      displayedText == _text ? _excludedRanges : const [];
+
   void _setState(ListeningStatus status, [String? message]) {
     _status = status;
     _message = message;
@@ -145,13 +149,18 @@ class ListeningController extends ChangeNotifier {
     wordProgress.value = null;
     _text = '';
     _sentences = const [];
+    _excludedRanges = const [];
     _index = 0;
   }
 
   /// Reads [text] from its first sentence. A copy is taken now, later changes
   /// of the source do not affect the running session. Ignored while active.
   /// Completes when this reading ends (completed, stopped, paused or failed).
-  Future<void> start(String text, {int initialSentence = 0}) async {
+  Future<void> start(
+    String text, {
+    int initialSentence = 0,
+    List<SentenceSpan> excludedRanges = const [],
+  }) async {
     if (_disposed || isActive) return;
     if (text.trim().isEmpty) {
       _setState(ListeningStatus.idle, 'Okunacak metin yok.');
@@ -190,6 +199,16 @@ class ListeningController extends ChangeNotifier {
         : preferredChunkLength;
     _text = text;
     _sentences = splitSentences(text);
+    _excludedRanges =
+        excludedRanges
+            .where(
+              (range) =>
+                  range.start >= 0 &&
+                  range.end > range.start &&
+                  range.end <= text.length,
+            )
+            .toList()
+          ..sort((a, b) => a.start.compareTo(b.start));
     _index = initialSentence >= 0 && initialSentence < _sentences.length
         ? initialSentence
         : 0;
@@ -325,79 +344,97 @@ class ListeningController extends ChangeNotifier {
     }
     while (!_disposed && run == _run && _index < _sentences.length) {
       final span = _sentences[_index];
-      final sentence = _text.substring(span.start, span.end);
       var sentenceStarted = false;
-      var chunkOffset = 0;
-      for (final chunk in splitSpeechText(sentence, maxLength: _chunkLength)) {
-        final sourceStart = span.start + chunkOffset;
-        chunkOffset += chunk.length;
-        if (chunk.trim().isEmpty) continue;
-        // Checked right before each piece, so a stop, pause or jump never
-        // lets the next piece of the old run begin.
-        if (_disposed || run != _run) return;
-        if (!sentenceStarted) {
-          sentenceStarted = true;
-          onSentenceStarted?.call(_index);
-        }
-        final revision = ++_chunkRevision;
-        wordProgress.value = null;
-        var outcome = SpeechOutcome.failed;
-        try {
-          outcome = await speechService.speak(
-            chunk,
-            onProgress: (start, end) {
-              if (_disposed ||
-                  run != _run ||
-                  revision != _chunkRevision ||
-                  _status != ListeningStatus.speaking) {
-                return;
-              }
-              if (start < 0 ||
-                  end <= start ||
-                  end > chunk.length ||
-                  _splitsSurrogate(chunk, start) ||
-                  _splitsSurrogate(chunk, end)) {
-                wordProgress.value = null;
-                return;
-              }
-              wordProgress.value = SentenceSpan(
-                sourceStart + start,
-                sourceStart + end,
-              );
-            },
-          );
-        } catch (_) {
-          outcome = SpeechOutcome.failed;
-        }
-        if (_disposed || run != _run) return;
-        _chunkRevision++;
-        wordProgress.value = null;
-        if (outcome == SpeechOutcome.failed) {
-          // Clean up the engine first, so that a quick restart is not cut off
-          // by this late stop.
-          await _stopQuietly();
+      for (final audiblePart in _audibleParts(span)) {
+        final partText = _text.substring(audiblePart.start, audiblePart.end);
+        var chunkOffset = 0;
+        for (final chunk in splitSpeechText(
+          partText,
+          maxLength: _chunkLength,
+        )) {
+          final sourceStart = audiblePart.start + chunkOffset;
+          chunkOffset += chunk.length;
+          if (chunk.trim().isEmpty) continue;
           if (_disposed || run != _run) return;
-          _clearDocument();
-          _setState(
-            ListeningStatus.failed,
-            'Sesli okuma sırasında bir hata oluştu. Tekrar deneyebilirsin.',
-          );
-          return;
-        }
-        if (outcome == SpeechOutcome.stopped) {
-          // Not requested by us (a stop, pause or jump opens a new run).
-          _clearDocument();
-          _setState(ListeningStatus.failed, 'Sesli okuma kesildi.');
-          return;
+          if (!sentenceStarted) {
+            sentenceStarted = true;
+            onSentenceStarted?.call(_index);
+          }
+          final revision = ++_chunkRevision;
+          wordProgress.value = null;
+          var outcome = SpeechOutcome.failed;
+          try {
+            outcome = await speechService.speak(
+              chunk,
+              onProgress: (start, end) {
+                if (_disposed ||
+                    run != _run ||
+                    revision != _chunkRevision ||
+                    _status != ListeningStatus.speaking) {
+                  return;
+                }
+                if (start < 0 ||
+                    end <= start ||
+                    end > chunk.length ||
+                    _splitsSurrogate(chunk, start) ||
+                    _splitsSurrogate(chunk, end)) {
+                  wordProgress.value = null;
+                  return;
+                }
+                wordProgress.value = SentenceSpan(
+                  sourceStart + start,
+                  sourceStart + end,
+                );
+              },
+            );
+          } catch (_) {
+            outcome = SpeechOutcome.failed;
+          }
+          if (_disposed || run != _run) return;
+          _chunkRevision++;
+          wordProgress.value = null;
+          if (outcome == SpeechOutcome.failed) {
+            await _stopQuietly();
+            if (_disposed || run != _run) return;
+            _clearDocument();
+            _setState(
+              ListeningStatus.failed,
+              'Sesli okuma sırasında bir hata oluştu. Tekrar deneyebilirsin.',
+            );
+            return;
+          }
+          if (outcome == SpeechOutcome.stopped) {
+            _clearDocument();
+            _setState(ListeningStatus.failed, 'Sesli okuma kesildi.');
+            return;
+          }
         }
       }
       if (_index >= _sentences.length - 1) break;
       _index++;
       notifyListeners();
     }
+
     if (_disposed || run != _run) return;
     _clearDocument();
     _setState(ListeningStatus.completed, 'Okuma tamamlandı.');
+  }
+
+  List<SentenceSpan> _audibleParts(SentenceSpan sentence) {
+    final parts = <SentenceSpan>[];
+    var cursor = sentence.start;
+    for (final excluded in _excludedRanges) {
+      if (excluded.end <= cursor || excluded.start >= sentence.end) continue;
+      final start = excluded.start < sentence.start
+          ? sentence.start
+          : excluded.start;
+      final end = excluded.end > sentence.end ? sentence.end : excluded.end;
+      if (start > cursor) parts.add(SentenceSpan(cursor, start));
+      if (end > cursor) cursor = end;
+      if (cursor >= sentence.end) break;
+    }
+    if (cursor < sentence.end) parts.add(SentenceSpan(cursor, sentence.end));
+    return parts;
   }
 
   Future<void> _stopQuietly() async {

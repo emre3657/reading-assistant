@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../listening/services/sentence_splitter.dart';
 import 'backup_data.dart';
 import 'document_page.dart';
+import 'page_ocr_layout.dart';
 import 'document_schema.dart';
 import 'reading_position.dart';
 import 'saved_document.dart';
@@ -472,6 +473,7 @@ class DocumentStore {
     required String title,
     required DocumentCategory category,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     final cleanTitle = title.trim();
     if (cleanTitle.isEmpty || text.trim().isEmpty) {
@@ -485,11 +487,17 @@ class DocumentStore {
         'category': category.name,
         'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
       });
-      await transaction.insert('pages', {
+      final pageId = await transaction.insert('pages', {
         'document_id': id,
         'position': 0,
         'text': text,
       });
+      if (ocrLayout != null) {
+        await transaction.insert(
+          'page_ocr_layout',
+          ocrLayout.toDatabaseMap(pageId),
+        );
+      }
       return id;
     });
   }
@@ -498,11 +506,13 @@ class DocumentStore {
     required String title,
     required DocumentCategory category,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
     final cleanTitle = title.trim();
     if (cleanTitle.isEmpty ||
         texts.isEmpty ||
-        texts.any((t) => t.trim().isEmpty)) {
+        texts.any((t) => t.trim().isEmpty) ||
+        (ocrLayouts != null && ocrLayouts.length != texts.length)) {
       throw ArgumentError('Title and page texts must not be empty.');
     }
     final database = await _database;
@@ -513,11 +523,15 @@ class DocumentStore {
         'created_at': DateTime.now().toUtc().millisecondsSinceEpoch,
       });
       for (var i = 0; i < texts.length; i++) {
-        await txn.insert('pages', {
+        final pageId = await txn.insert('pages', {
           'document_id': id,
           'position': i,
           'text': texts[i],
         });
+        final ocrLayout = ocrLayouts?[i];
+        if (ocrLayout != null) {
+          await txn.insert('page_ocr_layout', ocrLayout.toDatabaseMap(pageId));
+        }
       }
       return id;
     });
@@ -526,8 +540,11 @@ class DocumentStore {
   Future<void> appendPages({
     required int documentId,
     required List<String> texts,
+    List<PageOcrLayout?>? ocrLayouts,
   }) async {
-    if (texts.isEmpty || texts.any((t) => t.trim().isEmpty)) {
+    if (texts.isEmpty ||
+        texts.any((t) => t.trim().isEmpty) ||
+        (ocrLayouts != null && ocrLayouts.length != texts.length)) {
       throw ArgumentError('Page texts must not be empty.');
     }
     final database = await _database;
@@ -545,11 +562,15 @@ class DocumentStore {
       );
       final position = rows.single['next_position'] as int;
       for (var i = 0; i < texts.length; i++) {
-        await txn.insert('pages', {
+        final pageId = await txn.insert('pages', {
           'document_id': documentId,
           'position': position + i,
           'text': texts[i],
         });
+        final ocrLayout = ocrLayouts?[i];
+        if (ocrLayout != null) {
+          await txn.insert('page_ocr_layout', ocrLayout.toDatabaseMap(pageId));
+        }
       }
     });
   }
@@ -708,6 +729,7 @@ class DocumentStore {
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
+    PageOcrLayout? ocrLayout,
   }) async {
     if (text.trim().isEmpty) {
       throw ArgumentError('Page text must not be empty.');
@@ -732,11 +754,18 @@ class DocumentStore {
         'position': position,
         'text': text,
       });
+      if (ocrLayout != null) {
+        await transaction.insert(
+          'page_ocr_layout',
+          ocrLayout.toDatabaseMap(id),
+        );
+      }
       return DocumentPage(
         id: id,
         documentId: documentId,
         position: position,
         text: text,
+        ocrLayout: ocrLayout,
       );
     });
   }
@@ -885,12 +914,46 @@ class DocumentStore {
 
   Future<List<DocumentPage>> pages(int documentId) async {
     final database = await _database;
-    final rows = await database.query(
-      'pages',
-      where: 'document_id = ?',
-      whereArgs: [documentId],
-      orderBy: 'position ASC, id ASC',
+    final rows = await database.rawQuery(
+      '''
+      SELECT p.*, l.image_width, l.image_height,
+             l.source_text AS ocr_source_text,
+             l.mapped_text AS ocr_mapped_text,
+             l.lines_json AS ocr_lines_json
+      FROM pages p
+      LEFT JOIN page_ocr_layout l ON l.page_id = p.id
+      WHERE p.document_id = ?
+      ORDER BY p.position ASC, p.id ASC
+      ''',
+      [documentId],
     );
     return rows.map(DocumentPage.fromMap).toList(growable: false);
+  }
+
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async {
+    final database = await _database;
+    final rows = await database.query(
+      'document_header_decisions',
+      where: 'document_id = ?',
+      whereArgs: [documentId],
+      orderBy: 'candidate_key ASC',
+    );
+    return rows.map(HeaderDecision.fromDatabaseMap).toList(growable: false);
+  }
+
+  Future<void> saveHeaderDecisions({
+    required int documentId,
+    required List<HeaderDecision> decisions,
+  }) async {
+    final database = await _database;
+    await database.transaction((txn) async {
+      for (final decision in decisions) {
+        await txn.insert(
+          'document_header_decisions',
+          decision.toDatabaseMap(documentId),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 }

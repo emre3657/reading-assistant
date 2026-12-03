@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../listening/presentation/sentence_highlight.dart';
+import '../../library/data/page_ocr_layout.dart';
 import '../services/image_picker_service.dart';
 import '../services/image_crop_service.dart';
 import '../services/crop_geometry.dart';
@@ -141,12 +142,60 @@ class ImageImportController extends ChangeNotifier {
   /// unchanged, so the screen can react to new results (e.g. scroll).
   int get recognitionId => _recognitionId;
 
+  PageOcrLayout? pageOcrLayoutFor(String pageText) {
+    final ocr = _ocrResult;
+    final width = ocr?.imageWidth;
+    final height = ocr?.imageHeight;
+    if (ocr == null || width == null || height == null) return null;
+
+    final generatedText = _generatedText;
+    final canMap = generatedText != null && pageText == generatedText;
+    final ordered = orderOcrResult(ocr);
+    final lines = <PageOcrLine>[];
+    var cursor = 0;
+    var mappingReliable = canMap;
+    for (final line in ordered.lines) {
+      int? start;
+      int? end;
+      final content = line.text.trim();
+      if (mappingReliable && content.isNotEmpty) {
+        var match = cursor;
+        while (match < pageText.length &&
+            _isTextWhitespace(pageText.codeUnitAt(match))) {
+          match++;
+        }
+        if (pageText.startsWith(content, match)) {
+          start = match;
+          end = match + content.length;
+          cursor = end;
+        } else {
+          mappingReliable = false;
+        }
+      }
+      lines.add(PageOcrLine.fromOcr(line, textStart: start, textEnd: end));
+    }
+    return PageOcrLayout(
+      sourceText: ocr.text,
+      imageWidth: width,
+      imageHeight: height,
+      lines: List.unmodifiable(lines),
+      mappedText: canMap ? pageText : null,
+    );
+  }
+
   /// True when the user changed the text after OCR (or typed it themselves).
   bool get hasEditedText {
     if (_disposed) return false;
     final text = textController.text;
     return text.isNotEmpty && text != _generatedText;
   }
+
+  bool _isTextWhitespace(int unit) =>
+      unit == 0x20 ||
+      unit == 0x09 ||
+      unit == 0x0A ||
+      unit == 0x0D ||
+      unit == 0xA0;
 
   /// Copies a settled draft without sharing its editable state or listeners.
   ImageImportController copyForBatch() {
@@ -173,6 +222,8 @@ class ImageImportController extends ChangeNotifier {
               : OcrResult(
                   _ocrResult!.text,
                   lines: List.unmodifiable(_ocrResult!.lines),
+                  imageWidth: _ocrResult!.imageWidth,
+                  imageHeight: _ocrResult!.imageHeight,
                 )
           .._joinLines = _joinLines;
     copy._ownedCrop = _ownedCrop?.retain();

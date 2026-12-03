@@ -59,14 +59,15 @@ Devam et, mevcut cümlenin başından okur. Okuma sırasında hız değiştirili
 - Son dinlenen sayfa ve cümle cihazda saklanır; içerik sayfalarında “Kaldığın yerden devam et” ile açılıp Sesli oku'ya basıldığında cümlenin başından okunur. Sayfa metni değiştirilirse konum geçersiz olur; son sayfa tamamlanınca temizlenir.
 - Her içeriğe bir manuel ayraç konabilir; okumaya devam etmek ayracı taşımaz. “Ayraca git” okumayı başlatmadan işaretli cümleyi açar. İşaretli sayfanın metni değişirse ayraç sayfanın başına döner.
 - Okuma ayarlarında ayraç biçimi (Şerit, Kurdele veya Köşe ayracı) ve rengi seçilebilir; okuma başlarken görsel ayraç çekilir, kayıtlı konum korunur.
+- Aynı içerikte birden fazla sayfada benzer üst konumda tekrar eden OCR satırları ve üstteki Arap rakamlı sayfa numaraları için sesli okuma öncesi aday onayı sunulur. Seçimler yalnızca sesli okumayı etkiler; metin silinmez. İçerik menüsündeki “Üst satırları yönet” ile kararlar incelenip geri alınabilir. Sayfa metni düzenlenmişse veya OCR yerleşimi eşleşmiyorsa otomatik dışlama yapılmaz.
 - Başlık ve kategoriyi içerik menüsünden, sayfa metinlerinden bağımsız düzenleme.
 - Menüden “Kayıt seç” veya “Sayfa seç” ile ya da öğeye uzun basarak çoklu seçim; “Tümünü seç” ile seçimleri topluca değiştirme ve onayla atomik silme. Tekli silme seçenekleri de kullanılabilir.
 - Sayfa okuma ekranında önceki/sonraki düğmeleri veya sayfa göstergesine dokunup numara girerek kayıtlı sırada gezinme; geçişte okuma durdurulur ve yeni sayfa otomatik okunmaz. Düzenleme sırasında gezinme gizlenir; düzenlemeden vazgeçerken kaydedilmemiş değişiklikler için onay istenir.
 - Çok sayfalı içeriklerde “Görünüm ve sesli okuma” ayarlarındaki varsayılan kapalı “Sonraki sayfayı otomatik oku” anahtarı, sayfa doğal olarak bittiğinde sonraki sayfayı okur. Son veya boş sayfada okuma biter. Bekleyen geçiş Durdur, anahtarı kapatma veya arka plana geçme ile iptal edilir.
 - Sayfaları basılı tutup (veya tutamaçtan) sürükleyerek yeniden sıralama; yeni sıra tek SQLite transaction'ıyla kaydedilir, hatada önceki sıra korunur.
-- Ana ekrandaki “Yedekle ve geri yükle” menüsüyle belgeleri, kategorileri, sayfa sırasını, okuma konumlarını, ayraçları ve genel tercihleri yerel dosyaya yedekleme.
+- Ana ekrandaki “Yedekle ve geri yükle” menüsüyle belgeleri, kategorileri, sayfa sırasını, okuma konumlarını, ayraçları, genel tercihleri, mevcutsa OCR satır yerleşimini ve üst satır kararlarını yerel dosyaya yedekleme.
 
-Yedek UTF-8 JSON biçimindedir: kökte `format: reading-assistant`, `version: 1` ve `data` bulunur. `data` içinde `categories`, `documents`, `pages`, `reading_positions`, `bookmarks` ve `reading_preferences` kayıt dizileri SQLite alan adlarıyla yer alır; kategori kimlikleri metin, belge ve sayfa kimlikleri, sayfa sırası ve oluşturma zamanı (UTC milisaniye) sayısaldır. Sayfa görünümü alanı bulunmayan eski yedeklerde Sade kullanılır. Geri yükleme mevcut kayıtları ve ayarları yedeğin içeriğiyle değiştirir. Kaydedilmemiş taslaklar ve geçici OCR görselleri yedeğe alınmaz; kayıtlı içeriklerde kalıcı görsel dosyası bulunmaz.
+Yedek UTF-8 JSON biçimindedir: kökte `format: reading-assistant`, `version: 2` ve `data` bulunur. `data` içinde `categories`, `documents`, `pages`, `page_ocr_layout`, `document_header_decisions`, `reading_positions`, `bookmarks` ve `reading_preferences` kayıt dizileri SQLite alan adlarıyla yer alır. Sürüm 1 şifresiz ve şifreli yedekler de açılabilir; bu yedeklerde OCR yerleşimi ve üst satır kararları bulunmaz. Geri yükleme mevcut kayıtları ve ayarları yedeğin içeriğiyle değiştirir. Kaydedilmemiş taslaklar ve geçici OCR görselleri yedeğe alınmaz; kayıtlı içeriklerde kalıcı görsel dosyası bulunmaz.
 
 Şifreleme isteğe bağlıdır; şifresiz yedeklerin içeriği dosyaya erişen herkesçe okunabilir. Şifreli yedek için en az 12 karakterli parola gerekir. **Parola unutulursa yedek kurtarılamaz.** Şifreli JSON zarfında `format: reading-assistant-encrypted`, `version: 1`, `cipher: AES-256-GCM`, `kdf: PBKDF2-HMAC-SHA256`, `iterations: 600000`, Base64 `salt` (16 bayt), `nonce` (12 bayt), `ciphertext` ve `tag` (16 bayt) bulunur. Başlık alanları AES-GCM ek doğrulama verisi olarak korunur; eski şifresiz yedekler de açılabilir.
 
@@ -77,10 +78,10 @@ Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarke
 ## Çevrimdışı çalışma ve veriler
 
 - Hesap, backend, bulut OCR/TTS servisi veya API anahtarı kullanılmaz.
-- Metinler yerel SQLite veritabanında tutulur. İçerik bilgileri `documents`, sayfalar `pages` tablosundadır.
+- Metinler yerel SQLite veritabanında tutulur. İçerik bilgileri `documents`, sayfalar `pages`, mevcut OCR satır geometrisi `page_ocr_layout`, içerik bazlı üst satır kararları `document_header_decisions` tablosundadır.
 - Okuma hızı, yazı boyutu, metin hizalaması, satır aralığı, cümle takibi ve otomatik sonraki sayfa tercihleri uygulama genelinde cihazda saklanır.
 - Fotoğraflar kayıtlı içeriğin parçası olarak saklanmaz; kullanıcının galerisindeki orijinaller silinmez.
-- Ham OCR ve yerleşim bilgisi yalnızca mevcut oturumda tutulur. Veritabanına görünen metin kaydedilir.
+- OCR satır metni, koordinatları ve görsel boyutları eşleşen OCR metniyle birlikte sayfa kaydedildiğinde yerel olarak saklanır. Metin düzenlenirse satır-metni eşlemesi geçersizleştirilir; ham OCR bilgisi kaynak olarak korunur ve artık otomatik dışlama için kullanılmaz. Eski kayıtlar ile elle yazılmış veya eşlemesi bulunmayan sayfalarda OCR yerleşimi olmayabilir.
 
 Android OCR modeli uygulamayla paketlenir; ilk kullanımda model indirmek gerekmez. Android **release** derlemesinde `INTERNET` izni kaldırılmıştır ve bu yapılandırmayla OCR emülatörde doğrulanmıştır. Debug/profile sürümleri geliştirme için internet izni taşıyabilir.
 

@@ -10,12 +10,15 @@ import '../../image_import/services/text_recognition_service.dart';
 import '../../listening/services/speech_service.dart';
 import '../../listening/presentation/reading_preferences.dart';
 import '../data/document_page.dart';
+import '../data/page_ocr_layout.dart';
 import '../data/document_store.dart';
+import '../data/repeated_header_detector.dart';
 import '../data/reading_position.dart';
 import '../data/saved_document.dart';
 import 'add_page_screen.dart';
 import 'saved_document_screen.dart';
 import 'document_details_dialog.dart';
+import 'header_decision_dialog.dart';
 import 'selection_app_bar.dart';
 
 /// Shows pages for every category; it does not own a speech engine.
@@ -222,6 +225,46 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('İçerik bilgileri güncellendi.')),
       );
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Future<void> _manageHeaderDecisions() async {
+    if (_busy || _error != null) return;
+    setState(() => _opening = true);
+    try {
+      final pages = await _store.pages(_document.id);
+      final saved = await _store.headerDecisions(_document.id);
+      final analysis = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: saved,
+      );
+      if (!mounted) return;
+      final decisions = await showDialog<List<HeaderDecision>>(
+        context: context,
+        builder: (_) => HeaderDecisionDialog(
+          candidates: analysis.candidates,
+          decisions: analysis.decisions,
+          showUnverified: true,
+        ),
+      );
+      if (!mounted || decisions == null) return;
+      await _store.saveHeaderDecisions(
+        documentId: _document.id,
+        decisions: decisions,
+      );
+      if (!mounted) return;
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Sesli okuma seçimleri güncellendi.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Üst satır seçimleri yüklenemedi. Tekrar deneyebilirsin.');
+      }
     } finally {
       if (mounted) setState(() => _opening = false);
     }
@@ -583,6 +626,8 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
                       onSelected: (action) {
                         if (action == 'select') {
                           _startSelection();
+                        } else if (action == 'headers') {
+                          _manageHeaderDecisions();
                         } else {
                           _editDetails();
                         }
@@ -592,6 +637,11 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
                           value: 'select',
                           enabled: !_busy && _pages.isNotEmpty,
                           child: const Text('Sayfa seç'),
+                        ),
+                        PopupMenuItem(
+                          value: 'headers',
+                          enabled: !_busy && _pages.isNotEmpty,
+                          child: const Text('Üst satırları yönet'),
                         ),
                         const PopupMenuItem(
                           value: 'edit',

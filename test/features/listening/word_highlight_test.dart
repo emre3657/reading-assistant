@@ -9,6 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/listening_controller.dart';
@@ -59,6 +60,9 @@ class _PageStore extends DocumentStore with FakeReadingPositions {
     const DocumentPage(id: 1, documentId: 7, position: 0, text: 'Bir iki.'),
     const DocumentPage(id: 2, documentId: 7, position: 1, text: 'Üç dört.'),
   ];
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
 }
 
 Future<void> _start(

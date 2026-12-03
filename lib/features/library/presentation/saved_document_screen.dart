@@ -24,10 +24,13 @@ import '../../listening/services/sentence_splitter.dart';
 import '../../listening/services/speech_service.dart';
 import '../data/document_page.dart';
 import '../data/document_store.dart';
+import '../data/page_ocr_layout.dart';
 import '../data/reading_position.dart';
+import '../data/repeated_header_detector.dart';
 import '../data/saved_document.dart';
 import 'page_navigation_bar.dart';
 import 'go_to_page_dialog.dart';
+import 'header_decision_dialog.dart';
 
 /// Reads and edits one page. Shared title/category are edited separately
 /// at content level. Listening and editing lock each other.
@@ -223,6 +226,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   Size? _readerSize;
   bool _anchorUpdateScheduled = false;
   int _readFromToken = 0;
+  int _listeningStartToken = 0;
+  bool _listeningStartPending = false;
   int? _tapPointer;
   Offset? _tapOrigin;
   Timer? _tapTimer;
@@ -379,6 +384,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     _pageTransitionToken++;
     _pageSnapshot?.dispose();
     _readFromToken++;
+    _listeningStartToken++;
     _tapTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _listening.removeListener(_onListeningChanged);
@@ -609,6 +615,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         _listening.status == ListeningStatus.stopping) {
       return;
     }
+    if (_listeningStartPending) _cancelPendingListeningStart();
     setState(() => _transitioning = true);
     final session = _editSession;
     final token = _navigationToken;
@@ -773,6 +780,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   }) {
     final target = pages[index];
     _readFromToken++;
+    _listeningStartToken++;
     _followKey.currentState?.cancelReveal();
     _clearSentenceSelection();
     _readController.text = target.text;
@@ -781,6 +789,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       _pageId = target.id;
       _pageNumber = index + 1;
       _resumeSentence = null;
+      _listeningStartPending = false;
       _saved = SavedDocument(
         id: _saved.id,
         title: _saved.title,
@@ -910,8 +919,15 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         return;
       }
 
-      final text = pages[index + 1].text;
+      final nextPage = pages[index + 1];
+      final text = nextPage.text;
       final readable = text.trim().isNotEmpty;
+      final decisions = await _store.headerDecisions(_saved.id);
+      if (stale()) return;
+      final headerAnalysis = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: decisions,
+      );
       final completed = await _transitionToPage(pages, index + 1, true);
       if (!completed || stale()) return;
       setState(() {
@@ -919,7 +935,12 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         _transitioning = false;
       });
       if (readable) {
-        unawaited(_listening.start(text));
+        unawaited(
+          _listening.start(
+            text,
+            excludedRanges: headerAnalysis.excludedRanges(nextPage.id),
+          ),
+        );
       } else {
         _showMessage('Bu sayfa boş olduğu için otomatik okuma durdu.');
       }
@@ -992,8 +1013,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       _foreground = false;
       _navigationToken++;
       _readFromToken++;
-      if (_selectionStartPending && !_bookmarkRetracting) {
+      _listeningStartToken++;
+      if (_selectionStartPending || _listeningStartPending) {
         setState(() {
+          _listeningStartPending = false;
           _selectionStartPending = false;
           _transitioning = false;
         });
@@ -1005,7 +1028,11 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     }
   }
 
-  void _startListening() {
+  Future<void> _startListening() async {
+    if (_listeningStartPending) {
+      _cancelPendingListeningStart();
+      return;
+    }
     if (_bookmarkBusy ||
         _editing ||
         _saving ||
@@ -1016,20 +1043,31 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     }
 
     final initialSentence = _resumeSentence ?? 0;
+    final requestToken = ++_listeningStartToken;
+    final pageId = _pageId;
+    final text = _saved.text;
+    setState(() => _listeningStartPending = true);
     if (!_showVisualBookmark || MediaQuery.disableAnimationsOf(context)) {
-      _beginListening(initialSentence);
+      await _beginListening(
+        initialSentence,
+        requestToken: requestToken,
+        pageId: pageId,
+        text: text,
+      );
       return;
     }
     final token = ++_readFromToken;
-    final pageId = _pageId;
-    final text = _saved.text;
     setState(() => _transitioning = true);
-    unawaited(_startAfterRetraction(token, pageId, text, initialSentence));
+    unawaited(
+      _startAfterRetraction(token, requestToken, pageId, text, initialSentence),
+    );
   }
 
   void _stopCompactListening() {
     if (_autoPending) {
       _cancelAutoAdvance();
+    } else if (_listeningStartPending) {
+      _cancelPendingListeningStart();
     } else if (_bookmarkRetracting) {
       _cancelBookmarkRetraction();
     } else if (_listening.canStop) {
@@ -1039,20 +1077,26 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
 
   Future<void> _startAfterRetraction(
     int token,
+    int requestToken,
     int? pageId,
     String text,
     int initialSentence,
   ) async {
     try {
-      if (!await _retractBookmark()) return;
-      if (!mounted ||
+      if (!await _retractBookmark() ||
+          !_isCurrentListeningStart(requestToken, pageId, text) ||
           !_foreground ||
           token != _readFromToken ||
           _pageId != pageId ||
           _saved.text != text) {
         return;
       }
-      _beginListening(initialSentence);
+      await _beginListening(
+        initialSentence,
+        requestToken: requestToken,
+        pageId: pageId,
+        text: text,
+      );
     } finally {
       if (mounted && token == _readFromToken) {
         _bookmarkAnimation.reset();
@@ -1061,6 +1105,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           _transitioning = false;
         });
       }
+      _clearListeningStartPending(requestToken);
     }
   }
 
@@ -1078,10 +1123,12 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   void _cancelBookmarkRetraction() {
     if (!_bookmarkRetracting) return;
     _readFromToken++;
+    _listeningStartToken++;
     _bookmarkAnimation.stop(canceled: true);
     _bookmarkAnimation.reset();
     if (mounted) {
       setState(() {
+        _listeningStartPending = false;
         _bookmarkRetracting = false;
         _selectionStartPending = false;
         _transitioning = false;
@@ -1089,10 +1136,122 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     }
   }
 
-  void _beginListening(int initialSentence) {
-    _resumeSentence = null;
-    _followKey.currentState?.newSession();
-    _listening.start(_saved.text, initialSentence: initialSentence);
+  Future<void> _beginListening(
+    int initialSentence, {
+    required int requestToken,
+    required int? pageId,
+    required String text,
+  }) async {
+    try {
+      final cachedPages = _pages;
+      final currentPageIsCached =
+          cachedPages?.any((page) => page.id == pageId && page.text == text) ??
+          false;
+      final pages = currentPageIsCached
+          ? cachedPages!
+          : await _store.pages(_saved.id);
+      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+      final savedDecisions = await _store.headerDecisions(_saved.id);
+      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+      var analysis = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: savedDecisions,
+      );
+      final decidedKeys = savedDecisions
+          .map((decision) => decision.key)
+          .toSet();
+      final unreviewed = analysis.candidates
+          .where((candidate) => !decidedKeys.contains(candidate.decision.key))
+          .toList();
+      if (unreviewed.isNotEmpty) {
+        if (!mounted) return;
+        final answers = await showDialog<List<HeaderDecision>>(
+          context: context,
+          builder: (_) => HeaderDecisionDialog(
+            candidates: unreviewed,
+            decisions: const [],
+            title: 'Tekrarlanan üst satırlar bulundu',
+            description:
+                'İşaretlediklerin yalnızca sesli okumadan çıkarılır. '
+                'Kayıtlı sayfa metni değişmez.',
+          ),
+        );
+        if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+            answers == null) {
+          return;
+        }
+        await _store.saveHeaderDecisions(
+          documentId: _saved.id,
+          decisions: answers,
+        );
+        if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+        final updatedDecisions = await _store.headerDecisions(_saved.id);
+        if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+        analysis = analyzeRepeatedHeaders(
+          pages: pages,
+          savedDecisions: updatedDecisions,
+        );
+      }
+      DocumentPage? currentPage;
+      for (final page in pages) {
+        if (page.id == pageId && page.text == text) {
+          currentPage = page;
+          break;
+        }
+      }
+      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+      _resumeSentence = null;
+      _followKey.currentState?.newSession();
+      unawaited(
+        _listening.start(
+          text,
+          initialSentence: initialSentence,
+          excludedRanges: currentPage == null
+              ? const []
+              : analysis.excludedRanges(currentPage.id),
+        ),
+      );
+    } catch (_) {
+      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+      _showMessage('Üst satırlar denetlenemedi; tüm metin sesli okunacak.');
+      _resumeSentence = null;
+      _followKey.currentState?.newSession();
+      unawaited(_listening.start(text, initialSentence: initialSentence));
+    } finally {
+      _clearListeningStartPending(requestToken);
+    }
+  }
+
+  bool _isCurrentListeningStart(int requestToken, int? pageId, String text) =>
+      mounted &&
+      _foreground &&
+      requestToken == _listeningStartToken &&
+      _pageId == pageId &&
+      _saved.text == text &&
+      !_editing &&
+      !_exitInProgress;
+
+  void _clearListeningStartPending(int requestToken) {
+    if (!mounted || requestToken != _listeningStartToken) return;
+    if (_listeningStartPending) {
+      setState(() => _listeningStartPending = false);
+    }
+  }
+
+  void _cancelPendingListeningStart() {
+    _listeningStartToken++;
+    _readFromToken++;
+    if (_bookmarkRetracting) {
+      _bookmarkAnimation.stop(canceled: true);
+      _bookmarkAnimation.reset();
+    }
+    if (!mounted) return;
+    setState(() {
+      _listeningStartPending = false;
+      _bookmarkRetracting = false;
+      _selectionStartPending = false;
+      _transitioning = false;
+    });
   }
 
   void _clearSentenceSelection() {
@@ -1269,42 +1428,49 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         (_listening.isActive && !_listening.canStop)) {
       return;
     }
+    if (_listeningStartPending) _cancelPendingListeningStart();
     final retract = _showVisualBookmark;
     if (_autoPending) _cancelAutoAdvance();
     final token = ++_readFromToken;
+    final requestToken = ++_listeningStartToken;
     final pageId = _pageId;
     final text = _saved.text;
     setState(() {
+      _listeningStartPending = true;
       _selectionStartPending = true;
       _transitioning = true;
     });
     try {
       if (_listening.isActive) {
         await _listening.stop();
-        if (!mounted || token != _readFromToken) return;
+        if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+            token != _readFromToken) {
+          return;
+        }
         if (_listening.status == ListeningStatus.failed) {
           _showMessage(_listening.message ?? 'Okuma durdurulamadı.');
           return;
         }
       }
-      if (!mounted ||
+      if (!_isCurrentListeningStart(requestToken, pageId, text) ||
           token != _readFromToken ||
-          _pageId != pageId ||
-          _saved.text != text ||
           _selectedSentence != index) {
         return;
       }
       if (retract && !await _retractBookmark()) return;
-      if (!mounted ||
+      if (!_isCurrentListeningStart(requestToken, pageId, text) ||
           !_foreground ||
           token != _readFromToken ||
-          _pageId != pageId ||
-          _saved.text != text ||
           _selectedSentence != index) {
         return;
       }
       _pendingReadFrom = index;
-      _beginListening(index);
+      await _beginListening(
+        index,
+        requestToken: requestToken,
+        pageId: pageId,
+        text: text,
+      );
     } finally {
       if (mounted && token == _readFromToken) {
         _bookmarkAnimation.reset();
@@ -1314,6 +1480,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           _transitioning = false;
         });
       }
+      _clearListeningStartPending(requestToken);
     }
   }
 
@@ -1328,6 +1495,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       return;
     }
 
+    if (_listeningStartPending) _cancelPendingListeningStart();
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _transitioning = true;
@@ -1437,6 +1605,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   }
 
   Future<void> _requestExit() async {
+    if (_listeningStartPending) _cancelPendingListeningStart();
     _cancelBookmarkRetraction();
     if (_previousPage != null || _capturePending) {
       _navigationToken++;
@@ -1979,6 +2148,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
               listening: _listening,
               canStart:
                   !_bookmarkBusy &&
+                  !_listeningStartPending &&
                   !listeningActive &&
                   !_transitioning &&
                   (_preferences?.ready ?? false),
@@ -1986,8 +2156,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
               onStop: _stopCompactListening,
               nextPagePending: _autoPending,
               onCancelNextPage: _cancelAutoAdvance,
-              startPending: _bookmarkRetracting,
-              onCancelStart: _cancelBookmarkRetraction,
+              startPending: _listeningStartPending,
+              onCancelStart: _cancelPendingListeningStart,
             ),
           );
     if (pageNavigation == null) {

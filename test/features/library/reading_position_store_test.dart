@@ -123,6 +123,7 @@ void main() {
     () async {
       final dir = await Directory.systemTemp.createTemp('bookmark-migration-');
       final path = '${dir.path}${Platform.pathSeparator}test.db';
+      final connections = <Database>[];
       try {
         final old = await databaseFactoryFfi.openDatabase(
           path,
@@ -137,18 +138,23 @@ void main() {
             },
           ),
         );
+        connections.add(old);
         final oldStore = DocumentStore(databaseOpener: () async => old);
         final id = await oldStore.save(
           title: 'Eski',
           category: DocumentCategory.note,
           text: 'Bir. İki.',
         );
-        final page = (await oldStore.pages(id)).single;
+        final pageId =
+            (await old.rawQuery('SELECT id FROM pages WHERE document_id = ?', [
+                  id,
+                ])).single['id']!
+                as int;
         await oldStore.saveReadingPosition(
           documentId: id,
-          pageId: page.id,
+          pageId: pageId,
           sentenceIndex: 1,
-          pageText: page.text,
+          pageText: 'Bir. İki.',
         );
         await oldStore.saveReadingPreferences(
           speed: 'fast',
@@ -187,7 +193,10 @@ void main() {
             options: OpenDatabaseOptions(
               version: documentDatabaseVersion,
               singleInstance: false,
-              onConfigure: configureDocumentDatabase,
+              onConfigure: (db) async {
+                connections.add(db);
+                await configureDocumentDatabase(db);
+              },
               onUpgrade: (db, from, to) async {
                 await upgradeDocumentSchema(db, from, to);
                 throw StateError('migration failure');
@@ -200,6 +209,7 @@ void main() {
           path,
           options: OpenDatabaseOptions(version: 9, singleInstance: false),
         );
+        connections.add(original);
         expect(await original.getVersion(), 9);
         expect(await original.query('reading_preferences'), [preferences]);
         expect(await original.query('reading_positions'), hasLength(1));
@@ -220,6 +230,7 @@ void main() {
           path,
           options: options(),
         );
+        connections.add(upgraded);
         final writer = DocumentStore(databaseOpener: () async => upgraded);
         expect((await writer.readingPosition(id))?.sentenceIndex, 1);
         expect(await writer.loadReadingPreferences(), {
@@ -235,20 +246,25 @@ void main() {
         expect(await writer.bookmark(id), isNull);
         await writer.saveBookmark(
           documentId: id,
-          pageId: page.id,
+          pageId: pageId,
           sentenceIndex: 1,
-          pageText: page.text,
+          pageText: 'Bir. İki.',
         );
         await upgraded.close();
         final reopened = await databaseFactoryFfi.openDatabase(
           path,
           options: options(),
         );
+        connections.add(reopened);
         final reader = DocumentStore(databaseOpener: () async => reopened);
         expect((await reader.bookmark(id))?.sentenceIndex, 1);
         expect((await reader.readingPosition(id))?.sentenceIndex, 1);
         await reopened.close();
       } finally {
+        for (final connection in connections.reversed) {
+          if (connection.isOpen) await connection.close();
+        }
+        await databaseFactoryFfi.deleteDatabase(path);
         await dir.delete(recursive: true);
       }
     },

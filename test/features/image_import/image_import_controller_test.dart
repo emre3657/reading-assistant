@@ -82,6 +82,108 @@ void main() {
     expect(c.recognitionId, 2);
   });
 
+  test('maps OCR boxes only to the unchanged generated text', () async {
+    ocr = FakeTextRecognitionService.withLayout(
+      (_) async => const OcrResult(
+        'Başlık\nGövde',
+        imageWidth: 100,
+        imageHeight: 200,
+        lines: [
+          OcrLine(
+            text: 'Başlık',
+            blockIndex: 0,
+            left: 10,
+            top: 10,
+            right: 80,
+            bottom: 30,
+          ),
+          OcrLine(
+            text: 'Gövde',
+            blockIndex: 0,
+            left: 10,
+            top: 40,
+            right: 80,
+            bottom: 60,
+          ),
+        ],
+      ),
+    );
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+
+    final generated = c.pageOcrLayoutFor(c.textController.text)!;
+    expect(generated.imageWidth, 100);
+    expect(generated.imageHeight, 200);
+    expect(generated.mappedText, c.textController.text);
+    expect(generated.lines.map((line) => (line.textStart, line.textEnd)), [
+      (0, 6),
+      (7, 12),
+    ]);
+
+    final edited = c.pageOcrLayoutFor('${c.textController.text}!');
+    expect(edited?.mappedText, isNull);
+    expect(edited?.lines.every((line) => line.textStart == null), isTrue);
+  });
+
+  test(
+    'does not map later repeated text after a formatter line-join mismatch',
+    () async {
+      ocr = FakeTextRecognitionService.withLayout(
+        (_) async => const OcrResult(
+          'Üst bilgi\nbu-\nrada\nÜst bilgi',
+          imageWidth: 100,
+          imageHeight: 300,
+          lines: [
+            OcrLine(
+              text: 'Üst bilgi',
+              blockIndex: 0,
+              left: 5,
+              top: 5,
+              right: 80,
+              bottom: 20,
+            ),
+            OcrLine(
+              text: 'bu-',
+              blockIndex: 0,
+              left: 5,
+              top: 40,
+              right: 35,
+              bottom: 55,
+            ),
+            OcrLine(
+              text: 'rada',
+              blockIndex: 0,
+              left: 5,
+              top: 56,
+              right: 42,
+              bottom: 71,
+            ),
+            OcrLine(
+              text: 'Üst bilgi',
+              blockIndex: 0,
+              left: 5,
+              top: 180,
+              right: 80,
+              bottom: 195,
+            ),
+          ],
+        ),
+      );
+      final c = await withImage();
+      addTearDown(c.dispose);
+      await c.extractText(expectedRevision: c.revision);
+
+      final layout = c.pageOcrLayoutFor(c.textController.text)!;
+      expect(c.textController.text, 'Üst bilgi burada Üst bilgi');
+      expect(layout.lines.first.textStart, 0);
+      expect(
+        layout.lines.skip(1).every((line) => line.textStart == null),
+        isTrue,
+      );
+    },
+  );
+
   test(
     'batch copy preserves OCR and edits without sharing draft state',
     () async {

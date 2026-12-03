@@ -20,6 +20,7 @@ import '../../library/presentation/library_screen.dart';
 import '../../library/presentation/backup_screen.dart';
 import '../../library/presentation/save_document_dialog.dart';
 import '../../library/data/document_store.dart';
+import '../../library/data/page_ocr_layout.dart';
 
 import '../services/image_picker_service.dart';
 import '../services/image_rotation_service.dart';
@@ -46,9 +47,11 @@ class ImageImportScreen extends StatefulWidget {
     this.speechService,
     this.returnText = false,
     this.onSavePage,
+    this.onSavePageWithLayout,
     this.pageDocumentTitle,
     this.store,
     this.onSavePages,
+    this.onSavePagesWithLayouts,
     this.batchController,
     this.batchPageNumber,
     this.batchTextValidated = false,
@@ -68,9 +71,16 @@ class ImageImportScreen extends StatefulWidget {
 
   /// Appends the visible text to an existing content. The caller owns storage.
   final Future<void> Function(String text)? onSavePage;
+  final Future<void> Function(String text, PageOcrLayout? ocrLayout)?
+  onSavePageWithLayout;
   final String? pageDocumentTitle;
   final DocumentStore? store;
   final Future<void> Function(List<String> texts)? onSavePages;
+  final Future<void> Function(
+    List<String> texts,
+    List<PageOcrLayout?> ocrLayouts,
+  )?
+  onSavePagesWithLayouts;
   final ImageImportController? batchController;
   final int? batchPageNumber;
   final bool batchTextValidated;
@@ -131,7 +141,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       (widget.batchTextValidated || _controller.hasEncounteredEmptyOcr) &&
       _controller.textController.text.trim().isEmpty;
 
-  bool get _addingPage => widget.onSavePage != null;
+  bool get _addingPage =>
+      widget.onSavePage != null || widget.onSavePageWithLayout != null;
   DocumentStore get _store =>
       widget.store ?? _preferences?.store ?? DocumentStore.instance;
   bool get _pageLocked =>
@@ -545,6 +556,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
             speechService: _listening.speechService,
             store: _store,
             onSavePages: widget.onSavePages,
+            onSavePagesWithLayouts: widget.onSavePagesWithLayouts,
             documentTitle: widget.pageDocumentTitle,
             initialController: initialController,
           ),
@@ -901,7 +913,11 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       final saved = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => SaveDocumentDialog(text: text, store: _store),
+        builder: (context) => SaveDocumentDialog(
+          text: text,
+          ocrLayout: _controller.pageOcrLayoutFor(text),
+          store: _store,
+        ),
       );
 
       if (!mounted || saved != true) return;
@@ -940,7 +956,12 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       _pageError = null;
     });
     try {
-      await widget.onSavePage!(text);
+      final layout = _controller.pageOcrLayoutFor(text);
+      if (widget.onSavePageWithLayout case final save?) {
+        await save(text, layout);
+      } else {
+        await widget.onSavePage?.call(text);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1619,7 +1640,9 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                       if (widget.batchController == null) ...[
                         if (hasImage &&
                             !widget.returnText &&
-                            (!_addingPage || widget.onSavePages != null)) ...[
+                            (!_addingPage ||
+                                widget.onSavePages != null ||
+                                widget.onSavePagesWithLayouts != null)) ...[
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
                             key: const ValueKey('add-draft-pages'),

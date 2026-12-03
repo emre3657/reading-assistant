@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/reading_position.dart';
+import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/listening_controller.dart';
@@ -22,24 +24,31 @@ import 'fake_reading_positions.dart';
 const _text = 'Aynı. Aynı. Son cümle.';
 
 class _Store extends DocumentStore with FakeReadingPositions {
-  _Store({this.firstText = _text});
+  _Store({this.firstText = _text, this.pageOverride});
 
   final String firstText;
+  final List<DocumentPage>? pageOverride;
+  List<HeaderDecision> savedDecisions = [];
   Completer<void>? pagesGate;
 
   @override
   Future<List<DocumentPage>> pages(int documentId) async {
     await pagesGate?.future;
-    return [
-      DocumentPage(id: 1, documentId: 7, position: 0, text: firstText),
-      const DocumentPage(
-        id: 2,
-        documentId: 7,
-        position: 1,
-        text: 'Başka sayfa.',
-      ),
-    ];
+    return pageOverride ??
+        [
+          DocumentPage(id: 1, documentId: 7, position: 0, text: firstText),
+          const DocumentPage(
+            id: 2,
+            documentId: 7,
+            position: 1,
+            text: 'Başka sayfa.',
+          ),
+        ];
   }
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async =>
+      savedDecisions;
 }
 
 class _SlowStop extends FakeSpeechService {
@@ -138,6 +147,46 @@ List<(int, int, TextStyle?)> _segments(WidgetTester tester) {
   return result;
 }
 
+DocumentPage _pageWithHeader(int id, int position, String text) {
+  const header = 'Tekrarlanan üst satır.';
+  final headerStart = text.indexOf(header);
+  final bodyStart = headerStart + header.length + 1;
+  return DocumentPage(
+    id: id,
+    documentId: 7,
+    position: position,
+    text: text,
+    ocrLayout: PageOcrLayout(
+      sourceText: text,
+      mappedText: text,
+      imageWidth: 1000,
+      imageHeight: 1000,
+      lines: [
+        PageOcrLine(
+          text: header,
+          blockIndex: 0,
+          left: 40,
+          top: 20,
+          right: 460,
+          bottom: 50,
+          textStart: headerStart,
+          textEnd: headerStart + header.length,
+        ),
+        PageOcrLine(
+          text: text.substring(bodyStart),
+          blockIndex: 1,
+          left: 40,
+          top: 220,
+          right: 900,
+          bottom: 260,
+          textStart: bodyStart,
+          textEnd: text.length,
+        ),
+      ],
+    ),
+  );
+}
+
 void main() {
   testWidgets('word progress starts at the selected sentence', (tester) async {
     const text = 'İlk cümle. Şimdi, güzel sözler!';
@@ -156,6 +205,49 @@ void main() {
     expect(word.$3!.backgroundColor, ReadingColors.of(field).wordHighlight);
     expect(word.$3!.decoration, isNull);
   });
+
+  testWidgets(
+    'reading from a selected sentence excludes repeated text without shifting highlights',
+    (tester) async {
+      const text = 'Tekrarlanan üst satır. İlk cümle. Hedef cümle.';
+      final pages = [
+        _pageWithHeader(1, 0, text),
+        _pageWithHeader(2, 1, 'Tekrarlanan üst satır. Başka sayfa.'),
+      ];
+      final candidate = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: const [],
+      ).candidates.single.decision;
+      final store = _Store(firstText: text, pageOverride: pages)
+        ..savedDecisions = [
+          HeaderDecision(
+            key: candidate.key,
+            kind: candidate.kind,
+            label: candidate.label,
+            excluded: true,
+          ),
+        ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech);
+      await tester.tapAt(_character(tester, text.indexOf('Hedef')));
+      await tester.pumpAndSettle();
+      await _tap(tester, _readFrom);
+
+      expect(speech.spoken, ['Hedef cümle.']);
+      expect(speech.spoken.single, isNot(contains('Tekrarlanan üst satır.')));
+      speech.progress(0, 5);
+      await tester.pump();
+      final targetStart = text.indexOf('Hedef');
+      final targetWord = _segments(tester)
+          .singleWhere((segment) => segment.$1 == targetStart);
+      expect(text.substring(targetWord.$1, targetWord.$2), 'Hedef');
+      final field = tester.element(find.byType(EditableText));
+      expect(
+        targetWord.$3!.backgroundColor,
+        ReadingColors.of(field).wordHighlight,
+      );
+    },
+  );
 
   testWidgets(
     'reading from selected sentence retracts bookmark without jumping to it',

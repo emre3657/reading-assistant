@@ -24,8 +24,15 @@ class OcrLine {
 /// OCR text and its lines. The service returns native order; derived results
 /// can use a different reading order. [lines] is empty without layout.
 class OcrResult {
-  const OcrResult(this.text, {this.lines = const []});
+  const OcrResult(
+    this.text, {
+    this.lines = const [],
+    this.imageWidth,
+    this.imageHeight,
+  });
 
   final String text;
   final List<OcrLine> lines;
+  final int? imageWidth;
+  final int? imageHeight;
 }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../library/data/document_store.dart';
+import '../../library/data/page_ocr_layout.dart';
 import '../../library/presentation/save_document_dialog.dart';
 import '../../listening/services/speech_service.dart';
 import '../../listening/presentation/reading_preferences.dart';
@@ -25,6 +26,7 @@ class MultiPageScreen extends StatefulWidget {
     this.speechService,
     this.store,
     this.onSavePages,
+    this.onSavePagesWithLayouts,
     this.documentTitle,
     this.initialController,
   });
@@ -37,6 +39,8 @@ class MultiPageScreen extends StatefulWidget {
   final SpeechService? speechService;
   final DocumentStore? store;
   final Future<void> Function(List<String>)? onSavePages;
+  final Future<void> Function(List<String>, List<PageOcrLayout?>)?
+  onSavePagesWithLayouts;
   final String? documentTitle;
   final ImageImportController? initialController;
 
@@ -318,12 +322,18 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
       return;
     }
     final texts = _pages.map((p) => p.controller.textController.text).toList();
+    final ocrLayouts = [
+      for (var i = 0; i < _pages.length; i++)
+        _pages[i].controller.pageOcrLayoutFor(texts[i]),
+    ];
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      if (widget.onSavePages case final save?) {
+      if (widget.onSavePagesWithLayouts case final save?) {
+        await save(texts, ocrLayouts);
+      } else if (widget.onSavePages case final save?) {
         await save(texts);
       } else {
         final saved = await showDialog<bool>(
@@ -332,6 +342,7 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
           builder: (_) => SaveDocumentDialog(
             text: texts.first,
             pages: texts,
+            pageOcrLayouts: ocrLayouts,
             store: _store,
           ),
         );
