@@ -50,7 +50,7 @@ Devam et, mevcut cümlenin başından okur. Okuma sırasında hız değiştirili
 - “Kayıtlarım” ekranında başlık arama, çoklu kategori filtresi ve oluşturma tarihine göre sıralama.
 - Kategori oluşturma, yeniden adlandırma ve kayıtları başka kategoriye taşıyarak silme.
 - Mevcut içeriğe aynı ekranda galeri/OCR veya yazma/yapıştırma yoluyla sayfa ekleme.
-- İlk ekranda veya sayfa eklerken galeriden tek ya da birden fazla görsel seçme; kamera ve galeriden aynı taslağa yeni sayfalar ekleme. Bir ekleme oturumunda en fazla 20 görsel bulunur; kayıtlı belgenin toplam sayfa sayısı sınırlanmaz. Taslaklar sıralanabilir, ayrı ayrı düzenlenebilir ve sırayla OCR sonrası birlikte kaydedilebilir.
+- İlk ekranda veya sayfa eklerken galeriden tek ya da birden fazla görsel seçme; kamera ve galeriden aynı taslağa yeni sayfalar ekleme. Bir ekleme oturumunda en fazla 20 görsel bulunur; kayıtlı belgenin toplam sayfa sayısı sınırlanmaz. Taslaklar sıralanabilir, düzenleme ekranında aralarında geçiş yapılabilir ve sırayla OCR sonrası birlikte kaydedilebilir.
 - Açık sayfayı dinleme ve yalnızca o sayfanın metnini düzenleme.
 - Sayfa düzenleme taslağını onayla temizleme; kayıt ayrıca kaydedilene kadar değişmez.
 - Genel görünüm ayarındaki “Sayfa görünümü” Sade veya kâğıt tonlu Kitap olarak tüm ana metinlere uygulanır ve cihazda saklanır.

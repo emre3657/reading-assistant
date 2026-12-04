@@ -244,21 +244,30 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
   Future<void> _open(_PageDraft page) async {
     if (_busy) return;
     final preferences = ReadingPreferencesScope.maybeOf(context);
+    var index = _pages.indexOf(page);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) {
-          final screen = ImageImportScreen(
-            batchController: page.controller,
-            batchPageNumber: _pages.indexOf(page) + 1,
-            batchTextValidated:
-                _validationStarted ||
-                page.controller.textController.text.trim().isEmpty,
-            pickerService: widget.pickerService,
-            textRecognitionService: widget.textRecognitionService,
-            rotationService: widget.rotationService,
-            store: _store,
-            previewImageBuilder: widget.previewImageBuilder,
-            speechService: widget.speechService,
+          final screen = StatefulBuilder(
+            builder: (context, updatePage) {
+              final current = _pages[index];
+              return ImageImportScreen(
+                key: ValueKey(current.id),
+                batchController: current.controller,
+                batchPageNumber: index + 1,
+                batchPageCount: _pages.length,
+                onBatchPageChange: (delta) => updatePage(() => index += delta),
+                batchTextValidated:
+                    _validationStarted ||
+                    current.controller.textController.text.trim().isEmpty,
+                pickerService: widget.pickerService,
+                textRecognitionService: widget.textRecognitionService,
+                rotationService: widget.rotationService,
+                store: _store,
+                previewImageBuilder: widget.previewImageBuilder,
+                speechService: widget.speechService,
+              );
+            },
           );
           return preferences == null
               ? screen

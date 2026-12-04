@@ -55,6 +55,8 @@ class ImageImportScreen extends StatefulWidget {
     this.onSavePagesWithLayouts,
     this.batchController,
     this.batchPageNumber,
+    this.batchPageCount,
+    this.onBatchPageChange,
     this.batchTextValidated = false,
     this.backupFileService = const BackupFileService(),
     this.createFromLibrary = false,
@@ -86,6 +88,8 @@ class ImageImportScreen extends StatefulWidget {
   onSavePagesWithLayouts;
   final ImageImportController? batchController;
   final int? batchPageNumber;
+  final int? batchPageCount;
+  final ValueChanged<int>? onBatchPageChange;
   final bool batchTextValidated;
   final BackupFileService backupFileService;
 
@@ -135,6 +139,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   bool _pickingBatch = false;
   bool _pickerActive = false;
   bool _cropOpen = false;
+  bool _batchNavigationPending = false;
   bool _manualEntry = false;
   bool _pageSaving = false;
   bool _pageExitInProgress = false;
@@ -370,6 +375,38 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       }
     },
   );
+
+  Future<void> _moveBatchPage(int delta) async {
+    final number = widget.batchPageNumber;
+    final count = widget.batchPageCount;
+    if (_batchNavigationPending ||
+        _controller.isBusy ||
+        _pickerActive ||
+        _pageLocked ||
+        _listeningTransitioning ||
+        number == null ||
+        count == null ||
+        number + delta < 1 ||
+        number + delta > count ||
+        widget.onBatchPageChange == null) {
+      return;
+    }
+    setState(() => _batchNavigationPending = true);
+    try {
+      await _afterListeningConfirmation(
+        title: 'Sayfa değiştirilsin mi?',
+        content: 'Sayfayı değiştirmek için sesli okuma durdurulacak.',
+        action: () {
+          if (!mounted || _controller.isBusy || _pageLocked) return;
+          FocusManager.instance.primaryFocus?.unfocus();
+          widget.onBatchPageChange!(delta);
+        },
+      );
+      await WidgetsBinding.instance.endOfFrame;
+    } finally {
+      if (mounted) setState(() => _batchNavigationPending = false);
+    }
+  }
 
   Future<void> _selectImage({bool camera = false}) async {
     if (_listening.isActive) return;
@@ -1311,6 +1348,19 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       appBar: AppBar(
         toolbarHeight: homeToolbarHeight,
         backgroundColor: colorScheme.inversePrimary,
+        bottom:
+            widget.batchController != null &&
+                widget.batchPageNumber != null &&
+                widget.batchPageCount != null &&
+                widget.onBatchPageChange != null
+            ? PreferredSize(
+                preferredSize: Size.fromHeight(_batchNavigationHeight(context)),
+                child: MediaQuery(
+                  data: media,
+                  child: _buildBatchNavigation(context),
+                ),
+              )
+            : null,
         title: isHome
             ? MediaQuery(
                 data: media,
@@ -1882,6 +1932,90 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       bottomNavigationBar: ListenableBuilder(
         listenable: _controller.textController,
         builder: (context, _) => _buildListeningPanel(context),
+      ),
+    );
+  }
+
+  double _batchNavigationHeight(BuildContext context) {
+    final text = TextPainter(
+      text: TextSpan(
+        text: '${widget.batchPageNumber} / ${widget.batchPageCount}',
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final height = text.height.clamp(48.0, double.infinity);
+    text.dispose();
+    return height;
+  }
+
+  Widget _buildBatchNavigation(BuildContext context) {
+    final number = widget.batchPageNumber!;
+    final count = widget.batchPageCount!;
+    final locked =
+        _batchNavigationPending ||
+        _controller.isBusy ||
+        _pickerActive ||
+        _pageLocked ||
+        _listeningTransitioning;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Semantics(
+          container: true,
+          label: 'Taslak sayfa gezinme',
+          child: IconButtonTheme(
+            data: IconButtonThemeData(
+              style: IconButton.styleFrom(
+                foregroundColor: colors.primary,
+                disabledForegroundColor: colors.onSurface.withValues(
+                  alpha: 0.38,
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  key: const ValueKey('previous-draft-page'),
+                  tooltip: 'Önceki sayfa',
+                  onPressed: locked || number == 1
+                      ? null
+                      : () => unawaited(_moveBatchPage(-1)),
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$number / $count',
+                        key: const ValueKey('draft-page-indicator'),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: colors.onSurface,
+                        ),
+                        semanticsLabel: 'Sayfa $number / $count',
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('next-draft-page'),
+                  tooltip: 'Sonraki sayfa',
+                  onPressed: locked || number == count
+                      ? null
+                      : () => unawaited(_moveBatchPage(1)),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

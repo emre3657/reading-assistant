@@ -2,6 +2,7 @@ import '../listening/reader_controls_test_utils.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -9,9 +10,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:reading_assistant/features/image_import/presentation/image_import_controller.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 import 'package:reading_assistant/features/image_import/presentation/multi_page_screen.dart';
 import 'package:reading_assistant/features/image_import/presentation/widgets/image_preview.dart';
+import 'package:reading_assistant/features/image_import/services/crop_geometry.dart';
 import 'package:reading_assistant/features/image_import/services/image_picker_service.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
 import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
@@ -153,6 +156,246 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('draft navigation keeps each controller and returns to list', (
+    tester,
+  ) async {
+    final ocr = FakeTextRecognitionService((path) async => '$path bir\niki');
+    final rotation = FakeImageRotationService();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b'), XFile('c')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: ocr,
+        rotationService: rotation,
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    final first = tester
+        .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+        .batchController!;
+    expect(find.text('1. sayfa'), findsOneWidget);
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('previous-draft-page')))
+          .onPressed,
+      isNull,
+    );
+    final barTop = tester.getTopLeft(
+      find.byKey(const ValueKey('draft-page-indicator')),
+    );
+    await tester.drag(
+      find.byKey(const ValueKey('content-scroll')),
+      const Offset(0, -250),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('draft-page-indicator'))),
+      barTop,
+    );
+    await _tap(tester, find.text('Sağa döndür'));
+    await _tap(tester, find.text('Metni çıkar'));
+    await _tap(tester, find.text('Satırları birleştir'));
+    await tester.enterText(_field, 'Birinci düzenleme');
+    await tester.pump();
+    final next = find.byKey(const ValueKey('next-draft-page'));
+    await tester.tap(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('2. sayfa'), findsOneWidget);
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('draft-page-indicator'))),
+      barTop,
+    );
+    final second = tester
+        .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+        .batchController!;
+    expect(second, isNot(same(first)));
+    expect(second.quarterTurns, 0);
+    expect(second.joinLines, isTrue);
+    await tester.enterText(_field, 'İkinci düzenleme');
+    await tester.pump();
+    await _tap(tester, next);
+    expect(find.text('3 / 3'), findsOneWidget);
+    expect(tester.widget<IconButton>(next).onPressed, isNull);
+    await _tap(tester, find.byKey(const ValueKey('previous-draft-page')));
+    expect(
+      tester.widget<TextField>(_field).controller!.text,
+      'İkinci düzenleme',
+    );
+    await _tap(tester, find.byKey(const ValueKey('previous-draft-page')));
+    expect(
+      tester
+          .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+          .batchController,
+      same(first),
+    );
+    expect(first.quarterTurns, 1);
+    expect(first.joinLines, isFalse);
+    expect(first.hasOcrResult, isTrue);
+    expect(
+      tester.widget<TextField>(_field).controller!.text,
+      'Birinci düzenleme',
+    );
+    await _back(tester);
+    expect(find.byType(ImageImportScreen), findsNothing);
+    expect(_draft(0), findsOneWidget);
+  });
+
+  testWidgets('draft navigation is locked while OCR is running', (
+    tester,
+  ) async {
+    final gate = Completer<String>();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) => gate.future),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await tester.ensureVisible(find.text('Metni çıkar'));
+    await tester.tap(find.text('Metni çıkar'));
+    await tester.pump();
+    final next = find.byKey(const ValueKey('next-draft-page'));
+    expect(tester.widget<IconButton>(next).onPressed, isNull);
+    gate.complete('OCR metni');
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(next).onPressed, isNotNull);
+    await _tap(tester, next);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('draft navigation retains the owned cropped image', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('draft_navigation_');
+    final source = File('${directory.path}${Platform.pathSeparator}source.png');
+    source.writeAsBytesSync(img.encodePng(img.Image(width: 80, height: 40)));
+    final picker = FakeImagePickerService();
+    final ocr = FakeTextRecognitionService((_) async => 'Metin');
+    final rotation = FakeImageRotationService();
+    final initial = ImageImportController(
+      pickerService: picker,
+      textRecognitionService: ocr,
+      rotationService: rotation,
+      previewImageBuilder: (_) => _image,
+      initialFile: XFile(source.path),
+    );
+    addTearDown(() {
+      initial.dispose();
+      directory.deleteSync(recursive: true);
+    });
+    final applied = await tester.runAsync(
+      () => initial.applyCrop(
+        CropQuad.fromRect(const Rect.fromLTRB(0, 0, .5, 1)),
+        expectedRevision: initial.revision,
+        expectedText: '',
+      ),
+    );
+    expect(applied, isTrue);
+    final crop = initial.selection!.file.path;
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('b')],
+        initialController: initial,
+        pickerService: picker,
+        textRecognitionService: ocr,
+        rotationService: rotation,
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await _tap(tester, find.byKey(const ValueKey('next-draft-page')));
+    final second = tester
+        .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+        .batchController!;
+    expect(second.selection!.file.path, 'b');
+    await _tap(tester, find.byKey(const ValueKey('previous-draft-page')));
+    final first = tester
+        .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+        .batchController!;
+    expect(first.selection!.file.path, crop);
+    expect(File(crop).existsSync(), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('draft navigation asks before stopping active speech', (
+    tester,
+  ) async {
+    final speech = FakeSpeechService();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService(
+          (_) async => 'Metin.',
+        ),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: speech,
+      ),
+    );
+    await _open(tester, 0);
+    await tester.enterText(_field, 'Dinlenen metin.');
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    expect(speech.isSpeaking, isTrue);
+    final stops = speech.stopCalls;
+    await _tap(tester, find.byKey(const ValueKey('next-draft-page')));
+    expect(find.text('Sayfa değiştirilsin mi?'), findsOneWidget);
+    await _tap(tester, find.text('Vazgeç'));
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(speech.isSpeaking, isTrue);
+    expect(speech.stopCalls, stops);
+    await _tap(tester, find.byKey(const ValueKey('next-draft-page')));
+    await _tap(tester, find.text('Durdur ve devam et'));
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(speech.isSpeaking, isFalse);
+    expect(speech.spoken, hasLength(1));
+  });
+
+  for (final size in [const Size(320, 700), const Size(700, 320)]) {
+    testWidgets('draft navigation fits large text at $size', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _show(
+        tester,
+        MultiPageScreen(
+          files: [XFile('a'), XFile('b')],
+          pickerService: FakeImagePickerService(),
+          textRecognitionService: FakeTextRecognitionService((_) async => ''),
+          rotationService: FakeImageRotationService(),
+          previewImageBuilder: (_) => _image,
+          speechService: FakeSpeechService(),
+        ),
+      );
+      await _open(tester, 0);
+      expect(
+        find.byKey(const ValueKey('next-draft-page')).hitTestable(),
+        findsOneWidget,
+      );
+      await _tap(tester, find.byKey(const ValueKey('next-draft-page')));
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('batch drafts share the originating speech service', (
     tester,
   ) async {
