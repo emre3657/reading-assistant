@@ -12,7 +12,7 @@ DocumentPage _page(
   bool mapped = true,
   int numberTop = 80,
 }) {
-  final text = '$header\n$number\nGövde metni.';
+  final text = '$header\n$number\nGövde metni.\nİkinci satır.\nÜçüncü satır.';
   final headerStart = text.indexOf(header);
   final numberStart = text.indexOf(number);
   return DocumentPage(
@@ -50,6 +50,7 @@ DocumentPage _page(
           textStart: numberStart,
           textEnd: numberStart + number.length,
         ),
+        ..._bodyLines(text),
       ],
     ),
   );
@@ -64,7 +65,8 @@ DocumentPage _pageWithTwoHeaders(
   required int secondHeaderTop,
   required int numberTop,
 }) {
-  final text = '$firstHeader\n$secondHeader\n$number\nGövde metni.';
+  final text =
+      '$firstHeader\n$secondHeader\n$number\nGövde metni.\nİkinci satır.\nÜçüncü satır.';
   final firstStart = text.indexOf(firstHeader);
   final secondStart = text.indexOf(secondHeader);
   final numberStart = text.indexOf(number);
@@ -99,10 +101,31 @@ DocumentPage _pageWithTwoHeaders(
         line(firstHeader, firstStart, firstHeaderTop),
         line(secondHeader, secondStart, secondHeaderTop),
         line(number, numberStart, numberTop, pageNumber: true),
+        ..._bodyLines(text),
       ],
     ),
   );
 }
+
+List<PageOcrLine> _bodyLines(String text) => [
+  for (final (index, content) in [
+    'Gövde metni.',
+    'İkinci satır.',
+    'Üçüncü satır.',
+  ].indexed)
+    PageOcrLine.fromOcr(
+      OcrLine(
+        text: content,
+        blockIndex: 5,
+        left: 100,
+        top: 300 + index * 45,
+        right: 800,
+        bottom: 325 + index * 45,
+      ),
+      textStart: text.indexOf(content),
+      textEnd: text.indexOf(content) + content.length,
+    ),
+];
 
 void main() {
   test('detects repeated upper text and varying upper page numbers', () {
@@ -249,22 +272,19 @@ void main() {
     expect(current.excludedRanges(3), isEmpty);
   });
 
-  test(
-    'rejects varying corner numbers unrelated to repeated header position',
-    () {
-      final analysis = analyzeRepeatedHeaders(
-        pages: [_page(1, '12', numberTop: 130), _page(2, '13', numberTop: 130)],
-        savedDecisions: const [],
-      );
+  test('detects corner numbers without relying on the header position', () {
+    final analysis = analyzeRepeatedHeaders(
+      pages: [_page(1, '12', numberTop: 130), _page(2, '13', numberTop: 130)],
+      savedDecisions: const [],
+    );
 
-      expect(
-        analysis.candidates.where(
-          (candidate) => candidate.decision.kind == 'page_number',
-        ),
-        isEmpty,
-      );
-    },
-  );
+    expect(
+      analysis.candidates.where(
+        (candidate) => candidate.decision.kind == 'page_number',
+      ),
+      hasLength(1),
+    );
+  });
 
   test('accepts a page number nearer to one of two repeated headers', () {
     final analysis = analyzeRepeatedHeaders(
@@ -299,7 +319,7 @@ void main() {
     );
   });
 
-  test('rejects a page number equally close to two repeated headers', () {
+  test('detects an isolated number even between two repeated headers', () {
     final analysis = analyzeRepeatedHeaders(
       pages: [
         _pageWithTwoHeaders(
@@ -328,7 +348,7 @@ void main() {
       analysis.candidates.where(
         (candidate) => candidate.decision.kind == 'page_number',
       ),
-      isEmpty,
+      hasLength(1),
     );
   });
 
@@ -444,4 +464,86 @@ void main() {
       expect(changedEvidence.excludedRanges(1), isEmpty);
     },
   );
+
+  test('excludes only the numbers decided one by one', () {
+    final pages = [_page(1, '12'), _page(2, '13'), _page(3, '14')];
+    final candidate = analyzeRepeatedHeaders(
+      pages: pages,
+      savedDecisions: const [],
+    ).candidates.singleWhere((item) => item.decision.kind == 'page_number');
+    HeaderDecision item(HeaderOccurrence occurrence, bool excluded) =>
+        HeaderDecision(
+          key: pageNumberItemKey(occurrence),
+          kind: 'page_number',
+          label: 'Sayfa numarası: ${occurrence.text}',
+          excluded: excluded,
+        );
+    final group = HeaderDecision(
+      key: candidate.decision.key,
+      kind: 'page_number',
+      label: candidate.decision.label,
+      excluded: false,
+    );
+    final byPage = {
+      for (final occurrence in candidate.occurrences)
+        occurrence.pageId: occurrence,
+    };
+
+    // The group is only a review marker; page 2 is a wrong detection.
+    final decisions = [
+      group,
+      item(byPage[1]!, true),
+      item(byPage[2]!, false),
+      item(byPage[3]!, true),
+    ];
+    final analysis = analyzeRepeatedHeaders(
+      pages: pages,
+      savedDecisions: decisions,
+    );
+    expect(analysis.excludedRanges(1), [byPage[1]!.range]);
+    expect(analysis.excludedRanges(2), isEmpty);
+    expect(analysis.excludedRanges(3), [byPage[3]!.range]);
+    // Reopening gives back exactly the same choices.
+    expect(
+      analysis.decisions.where((d) => d.excluded).map((d) => d.key).toSet(),
+      {pageNumberItemKey(byPage[1]!), pageNumberItemKey(byPage[3]!)},
+    );
+
+    // Older approvals that were made for the whole group still apply, and an
+    // own decision of a number wins over them.
+    final legacy = analyzeRepeatedHeaders(
+      pages: pages,
+      savedDecisions: [
+        HeaderDecision(
+          key: candidate.decision.key,
+          kind: 'page_number',
+          label: candidate.decision.label,
+          excluded: true,
+        ),
+      ],
+    );
+    expect(legacy.excludedRanges(2), [byPage[2]!.range]);
+    final overridden = analyzeRepeatedHeaders(
+      pages: pages,
+      savedDecisions: [
+        HeaderDecision(
+          key: candidate.decision.key,
+          kind: 'page_number',
+          label: candidate.decision.label,
+          excluded: true,
+        ),
+        item(byPage[2]!, false),
+      ],
+    );
+    expect(overridden.excludedRanges(1), [byPage[1]!.range]);
+    expect(overridden.excludedRanges(2), isEmpty);
+
+    // A decision never applies to a different number on the same spot.
+    final changed = analyzeRepeatedHeaders(
+      pages: [pages[0], _page(2, '99'), pages[2]],
+      savedDecisions: decisions,
+    );
+    expect(changed.excludedRanges(2), isEmpty);
+    expect(changed.excludedRanges(1), [byPage[1]!.range]);
+  });
 }

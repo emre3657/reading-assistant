@@ -216,6 +216,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   bool _saving = false;
   bool _transitioning = false;
   bool _pageDialogOpen = false;
+  bool _managingReadingExclusions = false;
   bool _exitInProgress = false;
   bool _allowPop = false;
   int? _resumeSentence;
@@ -603,6 +604,50 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _manageReadingExclusions() async {
+    if (_managingReadingExclusions ||
+        _listeningStartPending ||
+        _exitInProgress) {
+      return;
+    }
+    setState(() => _managingReadingExclusions = true);
+    try {
+      final pages = await _store.pages(_saved.id);
+      if (!mounted || _exitInProgress) return;
+      final saved = await _store.headerDecisions(_saved.id);
+      if (!mounted || _exitInProgress) return;
+      final analysis = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: saved,
+      );
+      final decisions = await showDialog<List<HeaderDecision>>(
+        context: context,
+        builder: (_) => HeaderDecisionDialog(
+          candidates: analysis.candidates,
+          decisions: analysis.decisions,
+          showUnverified: true,
+        ),
+      );
+      if (!mounted || _exitInProgress || decisions == null) return;
+      await _store.saveHeaderDecisions(
+        documentId: _saved.id,
+        decisions: decisions,
+      );
+      if (!mounted || _exitInProgress) return;
+      _showMessage(
+        'Seçimler kaydedildi. Sonraki okuma başlatıldığında uygulanacak.',
+      );
+    } catch (_) {
+      if (mounted && !_exitInProgress) {
+        _showMessage(
+          'Sesli okuma seçimleri işlenemedi. Tekrar deneyebilirsin.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _managingReadingExclusions = false);
+    }
   }
 
   /// Moves by a relative offset or a 1-based number in stored order.
@@ -1033,7 +1078,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       _cancelPendingListeningStart();
       return;
     }
-    if (_bookmarkBusy ||
+    if (_managingReadingExclusions ||
+        _bookmarkBusy ||
         _editing ||
         _saving ||
         _transitioning ||
@@ -1170,7 +1216,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           builder: (_) => HeaderDecisionDialog(
             candidates: unreviewed,
             decisions: const [],
-            title: 'Tekrarlanan üst satırlar bulundu',
+            title: 'Sesli okumada atlanacaklar',
             description:
                 'İşaretlediklerin yalnızca sesli okumadan çıkarılır. '
                 'Kayıtlı sayfa metni değişmez.',
@@ -1213,7 +1259,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       );
     } catch (_) {
       if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-      _showMessage('Üst satırlar denetlenemedi; tüm metin sesli okunacak.');
+      _showMessage('Sesli okuma seçimleri denetlenemedi; tüm metin okunacak.');
       _resumeSentence = null;
       _followKey.currentState?.newSession();
       unawaited(_listening.start(text, initialSentence: initialSentence));
@@ -1419,6 +1465,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   Future<void> _readFromSelection() async {
     final index = _selectedSentence;
     if (index == null ||
+        _managingReadingExclusions ||
         _bookmarkBusy ||
         _editing ||
         _saving ||
@@ -1883,8 +1930,17 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
                 if (value == 'go') unawaited(_goToBookmark());
                 if (value == 'remove') unawaited(_removeBookmark());
                 if (value == 'reload') unawaited(_loadBookmark());
+                if (value == 'exclusions') {
+                  unawaited(_manageReadingExclusions());
+                }
               },
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'exclusions',
+                  enabled:
+                      !_managingReadingExclusions && !_listeningStartPending,
+                  child: const Text('Sesli okumada atlanacaklar'),
+                ),
                 if (!_bookmarkReady)
                   const PopupMenuItem(
                     value: 'reload',
@@ -2148,6 +2204,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
               listening: _listening,
               canStart:
                   !_bookmarkBusy &&
+                  !_managingReadingExclusions &&
                   !_listeningStartPending &&
                   !listeningActive &&
                   !_transitioning &&

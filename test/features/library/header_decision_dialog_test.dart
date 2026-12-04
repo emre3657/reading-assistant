@@ -6,6 +6,284 @@ import 'package:reading_assistant/features/library/presentation/header_decision_
 import 'package:reading_assistant/features/listening/services/sentence_splitter.dart';
 
 void main() {
+  testWidgets('separates header and number choices and leaves new ones off', (
+    tester,
+  ) async {
+    const header = HeaderCandidate(
+      decision: HeaderDecision(
+        key: 'header:example',
+        kind: 'header',
+        label: 'Üst bilgi',
+        excluded: false,
+      ),
+      occurrences: [
+        HeaderOccurrence(
+          pageId: 1,
+          pageNumber: 1,
+          text: 'Üst bilgi',
+          centerX: 0.5,
+          centerY: 0.05,
+          range: SentenceSpan(0, 9),
+        ),
+      ],
+    );
+    const number = HeaderCandidate(
+      decision: HeaderDecision(
+        key: 'number:example',
+        kind: 'page_number',
+        label: 'Sayfa numaraları: 203',
+        excluded: false,
+      ),
+      occurrences: [
+        HeaderOccurrence(
+          pageId: 1,
+          pageNumber: 1,
+          text: '203',
+          centerX: 0.9,
+          centerY: 0.05,
+          range: SentenceSpan(10, 13),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: HeaderDecisionDialog(
+            candidates: [header, number],
+            decisions: [],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Üst başlıklar'), findsOneWidget);
+    expect(find.text('Sayfa numaraları'), findsOneWidget);
+    expect(
+      find.text('Bulunan sayfa numaralarını sesli okumada atla'),
+      findsOneWidget,
+    );
+    expect(find.text('Bulunanları incele'), findsOneWidget);
+    expect(find.textContaining('Sayfalar:'), findsOneWidget, reason: 'header');
+    expect(
+      tester
+          .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+          .every((checkbox) => checkbox.value == false),
+      isTrue,
+    );
+  });
+
+  group('page number choices', () {
+    HeaderCandidate numbers() => HeaderCandidate(
+      decision: const HeaderDecision(
+        key: 'page-number-layout:top:2:abc',
+        kind: 'page_number',
+        label: 'Sayfa numaraları: 74, 76, 75',
+        excluded: false,
+      ),
+      occurrences: [
+        for (final (id, page, text) in [
+          (7, 3, '76'),
+          (5, 1, '74'),
+          (6, 2, '75'),
+        ])
+          HeaderOccurrence(
+            pageId: id,
+            pageNumber: page,
+            text: text,
+            centerX: 0.3,
+            centerY: 0.05,
+            range: SentenceSpan(0, 2),
+          ),
+      ],
+    );
+
+    Future<List<HeaderDecision>?> open(
+      WidgetTester tester, {
+      List<HeaderDecision> decisions = const [],
+    }) async {
+      List<HeaderDecision>? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<List<HeaderDecision>>(
+                  context: context,
+                  builder: (_) => HeaderDecisionDialog(
+                    candidates: [numbers()],
+                    decisions: decisions,
+                  ),
+                );
+              },
+              child: const Text('Aç'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Aç'));
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    final all = find.byKey(const ValueKey('page-numbers-all'));
+    bool? master(WidgetTester tester) =>
+        tester.widget<CheckboxListTile>(all).value;
+    Future<void> openReview(WidgetTester tester) async {
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('one main choice selects all, nothing is technical', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.textContaining('top'), findsNothing);
+      expect(find.textContaining('abc'), findsNothing);
+      expect(find.textContaining('Sayfalar:'), findsNothing);
+      expect(find.text('1. sayfa'), findsNothing, reason: 'review is closed');
+      expect(master(tester), isFalse);
+
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(master(tester), isTrue);
+      await openReview(tester);
+      expect(find.text('1. sayfa'), findsOneWidget);
+      expect(find.text('Algılanan numara: 74'), findsOneWidget);
+      expect(find.text('2. sayfa'), findsOneWidget);
+      expect(find.text('3. sayfa'), findsOneWidget);
+
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(master(tester), isFalse);
+    });
+
+    testWidgets('unchecking one number shows partial state and saves it', (
+      tester,
+    ) async {
+      List<HeaderDecision>? saved;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                saved = await showDialog<List<HeaderDecision>>(
+                  context: context,
+                  builder: (_) => HeaderDecisionDialog(
+                    candidates: [numbers()],
+                    decisions: const [],
+                  ),
+                );
+              },
+              child: const Text('Aç'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Aç'));
+      await tester.pumpAndSettle();
+      await tester.tap(all);
+      await openReview(tester);
+      await tester.tap(find.text('2. sayfa'));
+      await tester.pumpAndSettle();
+      expect(master(tester), isNull);
+
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      expect(master(tester), isNull, reason: 'collapsing keeps the choice');
+      await openReview(tester);
+      expect(
+        tester
+            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+            .skip(1)
+            .map((box) => box.value),
+        [true, false, true],
+      );
+
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      final items = {
+        for (final d in saved!.where(
+          (d) => d.key.startsWith('page-number-item:'),
+        ))
+          d.label: d.excluded,
+      };
+      expect(items, {
+        'Sayfa numarası: 74': true,
+        'Sayfa numarası: 75': false,
+        'Sayfa numarası: 76': true,
+      });
+      final group = saved!.singleWhere(
+        (d) => d.key.startsWith('page-number-layout'),
+      );
+      expect(group.excluded, isFalse, reason: 'group is only a review marker');
+    });
+
+    testWidgets('reopens with the saved per-number choices', (tester) async {
+      final candidate = numbers();
+      HeaderDecision item(HeaderOccurrence o, bool excluded) => HeaderDecision(
+        key: pageNumberItemKey(o),
+        kind: 'page_number',
+        label: 'Sayfa numarası: ${o.text}',
+        excluded: excluded,
+      );
+      await open(
+        tester,
+        decisions: [
+          candidate.decision,
+          for (final o in candidate.occurrences) item(o, o.text != '75'),
+        ],
+      );
+      expect(master(tester), isNull);
+      await openReview(tester);
+      expect(
+        tester
+            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+            .skip(1)
+            .map((box) => box.value),
+        [true, false, true],
+      );
+    });
+
+    testWidgets('an older group approval preselects every number', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        decisions: const [
+          HeaderDecision(
+            key: 'page-number-layout:top:2:abc',
+            kind: 'page_number',
+            label: 'Sayfa numaraları: 74, 76, 75',
+            excluded: true,
+          ),
+        ],
+      );
+      expect(master(tester), isTrue);
+    });
+
+    testWidgets('stays usable with large text', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: MaterialApp(
+            home: Scaffold(
+              body: HeaderDecisionDialog(
+                candidates: [numbers()],
+                decisions: const [],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.ensureVisible(find.text('Bulunanları incele'));
+      await openReview(tester);
+      await tester.ensureVisible(find.text('Algılanan numara: 76'));
+      expect(find.text('Algılanan numara: 76'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
   testWidgets('confirms a candidate with a document-scoped decision', (
     tester,
   ) async {

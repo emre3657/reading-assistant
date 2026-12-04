@@ -41,22 +41,31 @@ class HeaderAnalysis {
   final List<HeaderDecision> decisions;
 
   List<SentenceSpan> excludedRanges(int pageId) {
-    final activeKeys = {
-      for (final candidate in candidates)
-        if (decisions.any(
-          (decision) =>
-              decision.key == candidate.decision.key && decision.excluded,
-        ))
-          candidate.decision.key,
+    final excludedByKey = {
+      for (final decision in decisions) decision.key: decision.excluded,
     };
-    return [
-      for (final candidate in candidates)
-        if (activeKeys.contains(candidate.decision.key))
-          for (final occurrence in candidate.occurrences)
-            if (occurrence.pageId == pageId) occurrence.range,
-    ]..sort((a, b) => a.start.compareTo(b.start));
+    final ranges = <SentenceSpan>[];
+    for (final candidate in candidates) {
+      final groupExcluded = excludedByKey[candidate.decision.key] ?? false;
+      for (final occurrence in candidate.occurrences) {
+        if (occurrence.pageId != pageId) continue;
+        // A page number can be decided on its own; without its own decision
+        // it follows the group decision (older saved approvals).
+        final excluded = candidate.decision.kind == 'page_number'
+            ? excludedByKey[pageNumberItemKey(occurrence)] ?? groupExcluded
+            : groupExcluded;
+        if (excluded) ranges.add(occurrence.range);
+      }
+    }
+    return ranges..sort((a, b) => a.start.compareTo(b.start));
   }
 }
+
+/// Key of the decision about a single detected page number. It is tied to the
+/// page, the text range and the number, so it never applies to anything else.
+String pageNumberItemKey(HeaderOccurrence occurrence) =>
+    'page-number-item:${occurrence.pageId}:${occurrence.range.start}:'
+    '${occurrence.range.end}:${_stableHash(_normalizeHeader(occurrence.text))}';
 
 HeaderAnalysis analyzeRepeatedHeaders({
   required List<DocumentPage> pages,
@@ -79,19 +88,20 @@ HeaderAnalysis analyzeRepeatedHeaders({
       final centerY = (line.top + line.bottom) / (2 * layout.imageHeight);
       final normalized = _normalizeHeader(line.text);
       if (normalized.isEmpty) continue;
-      if (RegExp(r'^\d{1,4}$').hasMatch(normalized) &&
-          (centerX <= 0.18 || centerX >= 0.82)) {
-        numberLines.add(
-          _LocatedLine(
-            pageId: page.id,
-            pageNumber: page.position + 1,
-            text: line.text.trim(),
-            normalized: normalized,
-            centerX: centerX,
-            centerY: centerY,
-            occurrence: located,
-          ),
-        );
+      if (RegExp(r'^[0-9]{1,4}$').hasMatch(line.text.trim())) {
+        if (centerX <= 0.18 || centerX >= 0.82) {
+          numberLines.add(
+            _LocatedLine(
+              pageId: page.id,
+              pageNumber: page.position + 1,
+              text: line.text.trim(),
+              normalized: normalized,
+              centerX: centerX,
+              centerY: centerY,
+              occurrence: located,
+            ),
+          );
+        }
       } else {
         headerLines.add(
           _LocatedLine(
@@ -109,9 +119,23 @@ HeaderAnalysis analyzeRepeatedHeaders({
   }
 
   final textCandidates = _textCandidates(headerLines);
+  final spots = _layoutNumberSpots(pages, textCandidates);
+  final spotRanges = spots.map((spot) => _rangeKey(spot.occurrence)).toSet();
+  final anchoredNumbers = _pageNumberCandidates(numberLines, textCandidates)
+      .where(
+        (candidate) => candidate.occurrences.every(
+          (occurrence) => spotRanges.contains(_rangeKey(occurrence)),
+        ),
+      )
+      .toList();
+  final anchoredRanges = {
+    for (final candidate in anchoredNumbers)
+      for (final occurrence in candidate.occurrences) _rangeKey(occurrence),
+  };
   final uniqueCandidates = _makeKeysUnique([
     ...textCandidates,
-    ..._pageNumberCandidates(numberLines, textCandidates),
+    ...anchoredNumbers,
+    ..._layoutNumberCandidates(spots, anchoredRanges),
   ]);
   final matchedCandidates = _matchSavedDecisions(
     uniqueCandidates,
@@ -129,6 +153,190 @@ HeaderAnalysis analyzeRepeatedHeaders({
     candidates: List.unmodifiable(matchedCandidates),
     decisions: List.unmodifiable(decisions),
   );
+}
+
+String _rangeKey(HeaderOccurrence occurrence) =>
+    '${occurrence.pageId}:${occurrence.range.start}:${occurrence.range.end}';
+
+class _LayoutNumberSpot {
+  const _LayoutNumberSpot(
+    this.documentId,
+    this.occurrence,
+    this.edge,
+    this.side,
+  );
+  final int documentId;
+  final HeaderOccurrence occurrence;
+  final String edge;
+  final int side;
+}
+
+List<_LayoutNumberSpot> _layoutNumberSpots(
+  List<DocumentPage> pages,
+  List<HeaderCandidate> headers,
+) {
+  final headerRanges = {
+    for (final header in headers)
+      if (!header.isAmbiguous)
+        for (final occurrence in header.occurrences) _rangeKey(occurrence),
+  };
+  final result = <_LayoutNumberSpot>[];
+  for (final page in pages) {
+    final layout = page.ocrLayout;
+    if (layout == null ||
+        layout.mappedText != page.text ||
+        layout.imageWidth <= 0 ||
+        layout.imageHeight <= 0) {
+      continue;
+    }
+    final geometry = layout.lines
+        .where(
+          (line) =>
+              line.left >= 0 &&
+              line.top >= 0 &&
+              line.right > line.left &&
+              line.bottom > line.top &&
+              line.right <= layout.imageWidth &&
+              line.bottom <= layout.imageHeight,
+        )
+        .toList();
+    final lines = <(PageOcrLine, HeaderOccurrence)>[];
+    for (final line in geometry) {
+      final occurrence = _locateLine(page, page.position + 1, layout, line);
+      if (occurrence != null) lines.add((line, occurrence));
+    }
+    final body = geometry.where((line) {
+      final occurrence = _locateLine(page, page.position + 1, layout, line);
+      return (occurrence == null ||
+              !headerRanges.contains(_rangeKey(occurrence))) &&
+          !RegExp(r'^[0-9]{1,4}$').hasMatch(line.text.trim()) &&
+          line.right - line.left >= (line.bottom - line.top) * 3;
+    }).toList();
+    if (body.length < 3) continue;
+    double centerY(PageOcrLine line) =>
+        (line.top + line.bottom) / (2 * layout.imageHeight);
+    for (final (line, occurrence) in lines) {
+      // Four-digit standalone values can be dates; line geometry cannot
+      // distinguish them reliably from page numbers.
+      if (!RegExp(r'^[0-9]{1,3}$').hasMatch(occurrence.text)) continue;
+      final y = occurrence.centerY;
+      // Lines on the number's own row are neighbours, judged below; they do
+      // not define where the body text starts or ends.
+      final reference = body
+          .where(
+            (other) => !(other.top < line.bottom && other.bottom > line.top),
+          )
+          .toList();
+      if (reference.length < 3) continue;
+      final centers = reference.map(centerY).toList()..sort();
+      final edge = y <= 0.2 && y < centers.first
+          ? 'top'
+          : y >= 0.8 && y > centers.last
+          ? 'bottom'
+          : null;
+      if (edge == null) continue;
+      final nearestBody = edge == 'top'
+          ? reference.reduce((a, b) => centerY(a) < centerY(b) ? a : b)
+          : reference.reduce((a, b) => centerY(a) > centerY(b) ? a : b);
+      final bodyGap = edge == 'top'
+          ? nearestBody.top - line.bottom
+          : line.top - nearestBody.bottom;
+      if (bodyGap < (line.bottom - line.top) * 0.5) continue;
+      var detached = true;
+      for (final other in geometry) {
+        if (identical(line, other)) {
+          continue;
+        }
+        final otherOccurrence = _locateLine(
+          page,
+          page.position + 1,
+          layout,
+          other,
+        );
+        final headerNeighbor =
+            otherOccurrence != null &&
+            headerRanges.contains(_rangeKey(otherOccurrence));
+        final looksLikeListMarker =
+            line.right <= other.left &&
+            other.left - line.right < line.bottom - line.top &&
+            (line.left - nearestBody.left).abs() < (line.bottom - line.top) * 2;
+        if (headerNeighbor && !looksLikeListMarker) continue;
+        final otherHeight = (other.bottom - other.top) / layout.imageHeight;
+        final vertical = (y - centerY(other)).abs();
+        final horizontalGap = math.max(
+          0.0,
+          math.max(other.left - line.right, line.left - other.right),
+        );
+        // Tilted lines get tall boxes; the row is judged by the smaller box so
+        // a tall neighbour does not claim the number's row.
+        final numberHeight = (line.bottom - line.top) / layout.imageHeight;
+        final sameRowTolerance = math.min(numberHeight, otherHeight) * 0.5;
+        if (vertical < sameRowTolerance &&
+            horizontalGap < (line.bottom - line.top) * 4) {
+          detached = false;
+          break;
+        }
+      }
+      if (!detached) continue;
+      final x = occurrence.centerX;
+      result.add(
+        _LayoutNumberSpot(
+          page.documentId,
+          occurrence,
+          edge,
+          x < 1 / 3 ? 0 : (x > 2 / 3 ? 2 : 1),
+        ),
+      );
+    }
+  }
+  return result;
+}
+
+List<HeaderCandidate> _layoutNumberCandidates(
+  Iterable<_LayoutNumberSpot> spots,
+  Set<String> anchoredRanges,
+) {
+  final groups = <String, List<_LayoutNumberSpot>>{};
+  for (final spot in spots) {
+    final key = '${spot.documentId}:${spot.edge}:${spot.side}';
+    groups.putIfAbsent(key, () => []).add(spot);
+  }
+  final result = <HeaderCandidate>[];
+  for (final group in groups.values) {
+    if (group.map((spot) => spot.occurrence.pageId).toSet().length < 2 ||
+        group.map((spot) => spot.occurrence.pageId).toSet().length !=
+            group.length) {
+      continue;
+    }
+    final ys = group.map((spot) => spot.occurrence.centerY).toList()..sort();
+    if (ys.last - ys.first > 0.08) continue;
+    final occurrences = group
+        .map((spot) => spot.occurrence)
+        .where((occurrence) => !anchoredRanges.contains(_rangeKey(occurrence)))
+        .toList();
+    if (occurrences.isEmpty) continue;
+    final evidence =
+        group
+            .map((spot) => spot.occurrence)
+            .map((o) => '${o.pageId}:${o.range.start}:${o.range.end}:${o.text}')
+            .toList()
+          ..sort();
+    final examples = occurrences.map((o) => o.text).toSet().take(3).join(', ');
+    result.add(
+      HeaderCandidate(
+        decision: HeaderDecision(
+          key:
+              'page-number-layout:${group.first.edge}:${group.first.side}:'
+              '${_stableHash(evidence.join('|'))}',
+          kind: 'page_number',
+          label: 'Sayfa numaraları: $examples',
+          excluded: false,
+        ),
+        occurrences: List.unmodifiable(occurrences),
+      ),
+    );
+  }
+  return result;
 }
 
 List<HeaderCandidate> _textCandidates(List<_LocatedLine> lines) {

@@ -263,7 +263,9 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
       }
     } catch (_) {
       if (mounted) {
-        _showMessage('Üst satır seçimleri yüklenemedi. Tekrar deneyebilirsin.');
+        _showMessage(
+          'Sesli okuma seçimleri yüklenemedi. Tekrar deneyebilirsin.',
+        );
       }
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -641,7 +643,7 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
                         PopupMenuItem(
                           value: 'headers',
                           enabled: !_busy && _pages.isNotEmpty,
-                          child: const Text('Üst satırları yönet'),
+                          child: const Text('Sesli okumada atlanacaklar'),
                         ),
                         const PopupMenuItem(
                           value: 'edit',

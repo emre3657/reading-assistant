@@ -202,6 +202,64 @@ void main() {
     },
   );
 
+  test('round-trips per-number decisions and overwrites them without a schema change', () async {
+    final id = await source.save(
+      title: 'Kitap',
+      category: DocumentCategory.book,
+      text: 'Header\nBody.',
+      ocrLayout: layout('Header\nBody.'),
+    );
+    const group = HeaderDecision(
+      key: 'page-number-layout:top:2:abc',
+      kind: 'page_number',
+      label: 'Sayfa numaraları: 74, 76',
+      excluded: false,
+    );
+    const first = HeaderDecision(
+      key: 'page-number-item:1:0:2:abc',
+      kind: 'page_number',
+      label: 'Sayfa numarası: 74',
+      excluded: true,
+    );
+    const second = HeaderDecision(
+      key: 'page-number-item:2:0:2:def',
+      kind: 'page_number',
+      label: 'Sayfa numarası: 76',
+      excluded: true,
+    );
+    await source.saveHeaderDecisions(
+      documentId: id,
+      decisions: [group, first, second],
+    );
+    await source.saveHeaderDecisions(
+      documentId: id,
+      decisions: [
+        HeaderDecision(
+          key: second.key,
+          kind: second.kind,
+          label: second.label,
+          excluded: false,
+        ),
+      ],
+    );
+
+    final encoded = (await source.backupSnapshot()).encode();
+    await target.restoreBackup(BackupData.decode(encoded));
+    final restored = {
+      for (final decision in await target.headerDecisions(id))
+        decision.key: decision.excluded,
+    };
+    expect(restored, {group.key: false, first.key: true, second.key: false});
+
+    final encrypted = await encryptBackup(encoded, 'test password');
+    final plaintext = await decryptBackup(
+      (await inspectEncryptedBackup(encrypted))!,
+      'test password',
+    );
+    await target.restoreBackup(BackupData.decode(plaintext));
+    expect(await target.headerDecisions(id), hasLength(3));
+  });
+
   test(
     'loads legacy plaintext and encrypted payloads without OCR metadata',
     () async {

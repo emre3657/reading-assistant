@@ -27,7 +27,7 @@ Future<void> showReadingSettings(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _settingsGroup(
+            settingsGroup(
               context,
               title: appearanceOnly ? null : 'Görünüm',
               icon: Icons.text_fields,
@@ -141,7 +141,7 @@ Future<void> showReadingSettings(
             ),
             if (!appearanceOnly) ...[
               const SizedBox(height: 12),
-              _settingsGroup(
+              settingsGroup(
                 context,
                 title: 'Sesli okuma',
                 icon: Icons.volume_up_outlined,
@@ -487,7 +487,7 @@ class _EffectThumbnail extends StatelessWidget {
   );
 }
 
-Widget _settingsGroup(
+Widget settingsGroup(
   BuildContext context, {
   required String? title,
   required IconData icon,

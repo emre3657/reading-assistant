@@ -127,7 +127,7 @@ void main() {
   });
 
   test(
-    'does not map later repeated text after a formatter line-join mismatch',
+    'maps exactly after a formatter line-join without searching repeated text',
     () async {
       ocr = FakeTextRecognitionService.withLayout(
         (_) async => const OcrResult(
@@ -177,10 +177,10 @@ void main() {
       final layout = c.pageOcrLayoutFor(c.textController.text)!;
       expect(c.textController.text, 'Üst bilgi burada Üst bilgi');
       expect(layout.lines.first.textStart, 0);
-      expect(
-        layout.lines.skip(1).every((line) => line.textStart == null),
-        isTrue,
-      );
+      expect(layout.lines[1].textStart, isNull);
+      expect(layout.lines[2].textStart, isNull);
+      expect(layout.lines[3].textStart, 17);
+      expect(layout.lines[3].textEnd, 26);
     },
   );
 

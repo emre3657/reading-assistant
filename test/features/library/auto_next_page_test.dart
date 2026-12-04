@@ -21,6 +21,7 @@ import 'package:reading_assistant/features/listening/presentation/bookmark_artwo
 import '../listening/fake_speech_service.dart';
 import '../listening/fake_preferences_store.dart';
 import '../listening/reader_controls_test_utils.dart';
+import 'page_number_formatter_flow_test.dart' as formatter_fixture;
 
 // Fake store and fake speech engine: these cover our own sequencing and state
 // handling, not the real SQLite file or the real TTS engine.
@@ -1114,6 +1115,44 @@ void main() {
       expect(find.text('Sayfa 2 / 2'), findsOneWidget);
       expect(speech.spoken.last, contains('İkinci sayfa.'));
       expect(speech.spoken.join(), isNot(contains('Tekrarlanan üst satır.')));
+    });
+
+    testWidgets('automatic next page applies approved page-number exclusions', (
+      tester,
+    ) async {
+      final pages = [
+        await formatter_fixture.formattedPage(
+          1,
+          formatter_fixture.positionedNumber('91', 1, false),
+        ),
+        await formatter_fixture.formattedPage(
+          2,
+          formatter_fixture.positionedNumber('7', 1, false),
+        ),
+      ];
+      final candidate = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: const [],
+      ).candidates.singleWhere((c) => c.decision.kind == 'page_number');
+      final store = _Store(pages)
+        ..savedDecisions = [
+          HeaderDecision(
+            key: candidate.decision.key,
+            kind: candidate.decision.kind,
+            label: candidate.decision.label,
+            excluded: true,
+          ),
+        ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech);
+      await _turnOn(tester);
+      await _read(tester);
+      expect(speech.spoken.join(), isNot(contains('91')));
+      await _finish(tester, speech);
+      expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+      expect(speech.spoken.join(), isNot(contains('7')));
+      expect(pages.first.text, contains('91'));
+      expect(pages.last.text, contains('7'));
     });
 
     testWidgets('keeps the speed across pages', (tester) async {

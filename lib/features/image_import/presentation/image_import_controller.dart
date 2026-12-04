@@ -154,20 +154,39 @@ class ImageImportController extends ChangeNotifier {
     final lines = <PageOcrLine>[];
     var cursor = 0;
     var mappingReliable = canMap;
-    for (final line in ordered.lines) {
+    var joinedToPrevious = false;
+    for (var index = 0; index < ordered.lines.length; index++) {
+      final line = ordered.lines[index];
       int? start;
       int? end;
       final content = line.text.trim();
       if (mappingReliable && content.isNotEmpty) {
         var match = cursor;
-        while (match < pageText.length &&
+        while (!joinedToPrevious &&
+            match < pageText.length &&
             _isTextWhitespace(pageText.codeUnitAt(match))) {
           match++;
         }
         if (pageText.startsWith(content, match)) {
-          start = match;
-          end = match + content.length;
-          cursor = end;
+          if (!joinedToPrevious) {
+            start = match;
+            end = match + content.length;
+          }
+          cursor = match + content.length;
+          joinedToPrevious = false;
+        } else if (index + 1 < ordered.lines.length &&
+            RegExp(r'\p{L}[-\u00AD\u2010]$', unicode: true).hasMatch(content) &&
+            RegExp(
+              r'^\p{Ll}',
+              unicode: true,
+            ).hasMatch(ordered.lines[index + 1].text.trim()) &&
+            pageText.startsWith(
+              content.substring(0, content.length - 1) +
+                  ordered.lines[index + 1].text.trim(),
+              match,
+            )) {
+          cursor = match + content.length - 1;
+          joinedToPrevious = true;
         } else {
           mappingReliable = false;
         }

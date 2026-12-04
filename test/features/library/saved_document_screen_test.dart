@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
+import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/library_screen.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
@@ -23,6 +24,9 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Object? updateError;
   Completer<void>? updateGate;
   Completer<void>? headerDecisionsGate;
+  Completer<void>? saveDecisionsGate;
+  List<HeaderDecision> decisions = [];
+  int saveDecisionsCalls = 0;
   List<DocumentPage>? pagesOverride;
   int headerDecisionsCalls = 0;
 
@@ -86,7 +90,23 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Future<List<HeaderDecision>> headerDecisions(int documentId) async {
     headerDecisionsCalls++;
     await headerDecisionsGate?.future;
-    return [];
+    return List.of(decisions);
+  }
+
+  @override
+  Future<void> saveHeaderDecisions({
+    required int documentId,
+    required List<HeaderDecision> decisions,
+  }) async {
+    saveDecisionsCalls++;
+    await saveDecisionsGate?.future;
+    final byKey = {
+      for (final decision in this.decisions) decision.key: decision,
+    };
+    for (final decision in decisions) {
+      byKey[decision.key] = decision;
+    }
+    this.decisions = byKey.values.toList();
   }
 
   @override
@@ -127,6 +147,46 @@ SavedDocument _doc({
 );
 
 const _initialText = 'Birinci cümle. İkinci cümle. Üçüncü cümle.';
+
+DocumentPage _pageWithHeader(int id, int position) {
+  const text = 'Kitap Başlığı\nGövde metni.\nİkinci satır.\nÜçüncü satır.';
+  final lines = <PageOcrLine>[];
+  for (final (index, line) in text.split('\n').indexed) {
+    final start = text.indexOf(line);
+    lines.add(
+      PageOcrLine(
+        text: line,
+        blockIndex: index == 0 ? 0 : 1,
+        left: index == 0 ? 180 : 100,
+        top: index == 0 ? 30 : 300 + (index - 1) * 45,
+        right: index == 0 ? 480 : 800,
+        bottom: index == 0 ? 52 : 325 + (index - 1) * 45,
+        textStart: start,
+        textEnd: start + line.length,
+      ),
+    );
+  }
+  return DocumentPage(
+    id: id,
+    documentId: 7,
+    position: position,
+    text: text,
+    ocrLayout: PageOcrLayout(
+      sourceText: text,
+      imageWidth: 1000,
+      imageHeight: 1000,
+      mappedText: text,
+      lines: lines,
+    ),
+  );
+}
+
+Future<void> _openExclusions(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Sesli okumada atlanacaklar'));
+  await tester.pumpAndSettle();
+}
 
 final _panel = find.byKey(const ValueKey('listening-panel'));
 Finder _button(String label) =>
@@ -234,6 +294,125 @@ Future<void> _startReading(WidgetTester tester) async {
 }
 
 void main() {
+  group('reader exclusion management', () {
+    testWidgets(
+      'manages the document without interrupting the current reading',
+      (tester) async {
+        final pages = [_pageWithHeader(701, 0), _pageWithHeader(702, 1)];
+        final store = FakeDocumentStore([_doc(text: pages.first.text)])
+          ..pagesOverride = pages;
+        store.decisions = analyzeRepeatedHeaders(
+          pages: pages,
+          savedDecisions: const [],
+        ).decisions;
+        final speech = FakeSpeechService();
+        await _show(
+          tester,
+          store,
+          speech,
+          pageId: 701,
+          pageNumber: 1,
+          disableAnimations: true,
+        );
+        await _startReading(tester);
+        expect(speech.spoken.first, contains('Kitap Başlığı'));
+        final stops = speech.stopCalls;
+
+        await _openExclusions(tester);
+        expect(find.text('Sayfalar: 1, 2'), findsOneWidget);
+        await tester.tap(find.text('Kitap Başlığı').last);
+        await tester.pump();
+        await tester.tap(find.text('Vazgeç'));
+        await tester.pumpAndSettle();
+        expect(store.saveDecisionsCalls, 0);
+        expect(speech.stopCalls, stops);
+        expect(speech.isSpeaking, isTrue);
+
+        await _openExclusions(tester);
+        await tester.tap(find.text('Kitap Başlığı').last);
+        await tester.pump();
+        await tester.tap(find.text('Kaydet'));
+        await tester.pumpAndSettle();
+        expect(
+          store.decisions.any((d) => d.kind == 'header' && d.excluded),
+          isTrue,
+        );
+        expect(speech.stopCalls, stops);
+        expect(speech.isSpeaking, isTrue);
+        expect(
+          find.text(
+            'Seçimler kaydedildi. Sonraki okuma başlatıldığında uygulanacak.',
+          ),
+          findsOneWidget,
+        );
+        await _openExclusions(tester);
+        final headerTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Kitap Başlığı').last,
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        expect(headerTile.value, isTrue);
+        await tester.tap(find.text('Vazgeç'));
+        await tester.pumpAndSettle();
+        await _stopReading(tester);
+        await _startReading(tester);
+        expect(speech.spoken.last, isNot(contains('Kitap Başlığı')));
+        expect(speech.spoken.last, contains('Gövde metni'));
+      },
+    );
+
+    testWidgets('blocks duplicate opens and ignores results after disposal', (
+      tester,
+    ) async {
+      final store = FakeDocumentStore([_doc()])
+        ..headerDecisionsGate = Completer<void>();
+      await _show(tester, store, FakeSpeechService(), pageId: 700);
+      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sesli okumada atlanacaklar'));
+      await tester.pumpAndSettle();
+      expect(store.headerDecisionsCalls, 1);
+      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.pumpAndSettle();
+      final item = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: find.text('Sesli okumada atlanacaklar'),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(item.enabled, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('ignores a save completion after disposal', (tester) async {
+      final store = FakeDocumentStore([_doc()])
+        ..saveDecisionsGate = Completer<void>();
+      await _show(tester, store, FakeSpeechService(), pageId: 700);
+      await _openExclusions(tester);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(store.saveDecisionsCalls, 1);
+      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.pumpAndSettle();
+      final item = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: find.text('Sesli okumada atlanacaklar'),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(item.enabled, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      store.saveDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('pending listening start', () {
     FakeDocumentStore blockedStore({bool twoPages = false}) {
       final store = FakeDocumentStore([_doc()])
