@@ -32,8 +32,33 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
   };
 
   List<HeaderCandidate> get _headerCandidates => widget.candidates
-      .where((candidate) => candidate.decision.kind != 'page_number')
+      .where(
+        (candidate) =>
+            candidate.decision.kind != 'page_number' &&
+            candidate.decision.kind != 'footnote',
+      )
       .toList();
+
+  /// Detected footnotes in document order.
+  List<HeaderCandidate> get _footnotes =>
+      widget.candidates
+          .where((candidate) => candidate.decision.kind == 'footnote')
+          .toList()
+        ..sort((a, b) {
+          final first = a.occurrences.first;
+          final second = b.occurrences.first;
+          final byPage = first.pageNumber.compareTo(second.pageNumber);
+          return byPage != 0
+              ? byPage
+              : first.range.start.compareTo(second.range.start);
+        });
+
+  String _footnoteText(HeaderCandidate candidate) {
+    final text = candidate.occurrences
+        .map((occurrence) => occurrence.text)
+        .join(' ');
+    return text.length > 100 ? '${text.substring(0, 100)}…' : text;
+  }
 
   /// Every detected page number once, in document page order.
   List<({HeaderCandidate candidate, HeaderOccurrence occurrence})>
@@ -80,6 +105,10 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
         )
         .toList();
     final headers = _headerCandidates;
+    final footnotes = _footnotes;
+    final selectedFootnotes = footnotes
+        .where((candidate) => _values[candidate.decision.key] ?? false)
+        .length;
     return AlertDialog(
       scrollable: true,
       title: Text(widget.title),
@@ -165,6 +194,53 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
                         onChanged: (value) => setState(
                           () => _values[pageNumberItemKey(item.occurrence)] =
                               value ?? false,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+          if (footnotes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            settingsGroup(
+              context,
+              title: 'Dipnotlar',
+              icon: Icons.format_list_numbered,
+              children: [
+                CheckboxListTile(
+                  key: const ValueKey('footnotes-all'),
+                  contentPadding: EdgeInsets.zero,
+                  tristate: true,
+                  value: selectedFootnotes == footnotes.length
+                      ? true
+                      : selectedFootnotes == 0
+                      ? false
+                      : null,
+                  title: const Text('Bulunan dipnotları sesli okumada atla'),
+                  onChanged: (_) => setState(() {
+                    final select = selectedFootnotes != footnotes.length;
+                    for (final candidate in footnotes) {
+                      _values[candidate.decision.key] = select;
+                    }
+                  }),
+                ),
+                ExpansionTile(
+                  key: const ValueKey('footnotes-review'),
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Bulunanları incele'),
+                  children: [
+                    for (final candidate in footnotes)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _values[candidate.decision.key] ?? false,
+                        title: Text(
+                          '${candidate.occurrences.first.pageNumber}. sayfa',
+                        ),
+                        subtitle: Text(_footnoteText(candidate)),
+                        onChanged: (value) => setState(
+                          () =>
+                              _values[candidate.decision.key] = value ?? false,
                         ),
                       ),
                   ],

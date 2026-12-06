@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../listening/presentation/sentence_highlight.dart';
+import '../../library/data/ocr_line_mapping.dart';
 import '../../library/data/page_ocr_layout.dart';
 import '../services/image_picker_service.dart';
 import '../services/image_crop_service.dart';
@@ -151,48 +152,19 @@ class ImageImportController extends ChangeNotifier {
     final generatedText = _generatedText;
     final canMap = generatedText != null && pageText == generatedText;
     final ordered = orderOcrResult(ocr);
-    final lines = <PageOcrLine>[];
-    var cursor = 0;
-    var mappingReliable = canMap;
-    var joinedToPrevious = false;
-    for (var index = 0; index < ordered.lines.length; index++) {
-      final line = ordered.lines[index];
-      int? start;
-      int? end;
-      final content = line.text.trim();
-      if (mappingReliable && content.isNotEmpty) {
-        var match = cursor;
-        while (!joinedToPrevious &&
-            match < pageText.length &&
-            _isTextWhitespace(pageText.codeUnitAt(match))) {
-          match++;
-        }
-        if (pageText.startsWith(content, match)) {
-          if (!joinedToPrevious) {
-            start = match;
-            end = match + content.length;
-          }
-          cursor = match + content.length;
-          joinedToPrevious = false;
-        } else if (index + 1 < ordered.lines.length &&
-            RegExp(r'\p{L}[-\u00AD\u2010]$', unicode: true).hasMatch(content) &&
-            RegExp(
-              r'^\p{Ll}',
-              unicode: true,
-            ).hasMatch(ordered.lines[index + 1].text.trim()) &&
-            pageText.startsWith(
-              content.substring(0, content.length - 1) +
-                  ordered.lines[index + 1].text.trim(),
-              match,
-            )) {
-          cursor = match + content.length - 1;
-          joinedToPrevious = true;
-        } else {
-          mappingReliable = false;
-        }
-      }
-      lines.add(PageOcrLine.fromOcr(line, textStart: start, textEnd: end));
-    }
+    final ranges = canMap
+        ? mapOcrLinesToText([
+            for (final line in ordered.lines) line.text,
+          ], pageText)
+        : null;
+    final lines = <PageOcrLine>[
+      for (var index = 0; index < ordered.lines.length; index++)
+        PageOcrLine.fromOcr(
+          ordered.lines[index],
+          textStart: ranges?[index].start,
+          textEnd: ranges?[index].end,
+        ),
+    ];
     return PageOcrLayout(
       sourceText: ocr.text,
       imageWidth: width,
@@ -208,13 +180,6 @@ class ImageImportController extends ChangeNotifier {
     final text = textController.text;
     return text.isNotEmpty && text != _generatedText;
   }
-
-  bool _isTextWhitespace(int unit) =>
-      unit == 0x20 ||
-      unit == 0x09 ||
-      unit == 0x0A ||
-      unit == 0x0D ||
-      unit == 0xA0;
 
   /// Copies a settled draft without sharing its editable state or listeners.
   ImageImportController copyForBatch() {

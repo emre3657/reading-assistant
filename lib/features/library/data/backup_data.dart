@@ -6,7 +6,13 @@ import '../../listening/services/sentence_splitter.dart';
 import 'document_schema.dart';
 
 const backupFormat = 'reading-assistant';
-const backupVersion = 2;
+
+/// Version 3 added the `footnote` kind to `document_header_decisions`; the
+/// tables are otherwise those of version 2. Versions 1 and 2 are still read.
+/// An app version that predates version 3 rejects these backups as an
+/// unsupported format, so restore them with this version or a newer one.
+const backupVersion = 3;
+const _readableVersions = {1, 2, backupVersion};
 
 Future<BackupData> validateBackupTables(Map tables) =>
     Isolate.run(() => BackupData.fromTables(tables));
@@ -90,7 +96,7 @@ class BackupData {
     final Object? decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map ||
         decoded['format'] != backupFormat ||
-        !{1, backupVersion}.contains(decoded['version']) ||
+        !_readableVersions.contains(decoded['version']) ||
         decoded['version'] is! int ||
         decoded.length != 3 ||
         decoded['data'] is! Map) {
@@ -120,7 +126,7 @@ class BackupData {
         rawKeys.containsAll(backupColumns.keys);
     if ((!isLegacy && !isCurrent) ||
         (version == 1 && !isLegacy) ||
-        (version == backupVersion && !isCurrent)) {
+        (version != null && version >= 2 && !isCurrent)) {
       throw const FormatException('Missing backup tables.');
     }
     final tables = <String, List<Map<String, Object?>>>{};
@@ -307,7 +313,7 @@ class BackupData {
     for (final row in tables['document_header_decisions']!) {
       if (!documents.contains(row['document_id']) ||
           (row['candidate_key'] as String).isEmpty ||
-          !{'header', 'page_number'}.contains(row['kind']) ||
+          !{'header', 'page_number', 'footnote'}.contains(row['kind']) ||
           (row['label'] as String).trim().isEmpty ||
           !{0, 1}.contains(row['excluded']) ||
           !decisions.add((

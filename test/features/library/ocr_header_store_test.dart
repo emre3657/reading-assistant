@@ -310,4 +310,76 @@ void main() {
       throwsFormatException,
     );
   });
+
+  group('backup version 3', () {
+    const footnote = HeaderDecision(
+      key: 'footnote:1:10:20:abc',
+      kind: 'footnote',
+      label: 'Dipnot: 1. Kaynak.',
+      excluded: true,
+    );
+
+    Future<(int, BackupData)> withFootnote() async {
+      final (id, _) = await createSnapshot();
+      await source.saveHeaderDecisions(documentId: id, decisions: [footnote]);
+      return (id, await source.backupSnapshot());
+    }
+
+    Uint8List withVersion(BackupData backup, Object version) {
+      final payload = jsonDecode(utf8.decode(backup.encode())) as Map;
+      payload['version'] = version;
+      return Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    }
+
+    test('writes version 3 and restores footnote decisions', () async {
+      final (id, backup) = await withFootnote();
+      final encoded = backup.encode();
+      expect((jsonDecode(utf8.decode(encoded)) as Map)['version'], 3);
+
+      await target.restoreBackup(BackupData.decode(encoded));
+      final restored = {
+        for (final decision in await target.headerDecisions(id))
+          decision.key: (decision.kind, decision.excluded),
+      };
+      expect(restored[footnote.key], ('footnote', true));
+      expect(restored['header:header'], ('header', true));
+
+      final encrypted = await encryptBackup(encoded, 'test password');
+      final plaintext = await decryptBackup(
+        (await inspectEncryptedBackup(encrypted))!,
+        'test password',
+      );
+      await target.restoreBackup(BackupData.decode(plaintext));
+      expect(
+        (await target.headerDecisions(id)).map((d) => d.key),
+        contains(footnote.key),
+      );
+    });
+
+    test('still reads version 2 backups with the same tables', () async {
+      final (id, backup) = await createSnapshot();
+      final legacy = BackupData.decode(withVersion(backup, 2));
+      await target.restoreBackup(legacy);
+      expect((await target.headerDecisions(id)).single.key, 'header:header');
+      expect((await target.pages(id)).single.ocrLayout, isNotNull);
+    });
+
+    test('rejects unknown versions and unknown decision kinds', () async {
+      final (_, backup) = await withFootnote();
+      expect(
+        () => BackupData.decode(withVersion(backup, 4)),
+        throwsFormatException,
+      );
+      final payload = jsonDecode(utf8.decode(backup.encode())) as Map;
+      final rows =
+          (payload['data'] as Map)['document_header_decisions'] as List;
+      (rows.last as Map)['kind'] = 'sidenote';
+      expect(
+        () => BackupData.decode(
+          Uint8List.fromList(utf8.encode(jsonEncode(payload))),
+        ),
+        throwsFormatException,
+      );
+    });
+  });
 }

@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/footnote_detector.dart';
 import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/reading_position.dart';
 import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
@@ -22,6 +23,7 @@ import '../listening/fake_speech_service.dart';
 import '../listening/fake_preferences_store.dart';
 import '../listening/reader_controls_test_utils.dart';
 import 'page_number_formatter_flow_test.dart' as formatter_fixture;
+import 'footnote_test_support.dart';
 
 // Fake store and fake speech engine: these cover our own sequencing and state
 // handling, not the real SQLite file or the real TTS engine.
@@ -1153,6 +1155,57 @@ void main() {
       expect(speech.spoken.join(), isNot(contains('7')));
       expect(pages.first.text, contains('91'));
       expect(pages.last.text, contains('7'));
+    });
+
+    testWidgets('automatic next page applies approved footnote exclusions '
+        'without asking again', (tester) async {
+      final pages = [
+        realFootnotePage(8, id: 1, position: 0),
+        realFootnotePage(10, id: 2, position: 1),
+      ];
+      final candidates = analyzeRepeatedHeaders(
+        pages: pages,
+        savedDecisions: const [],
+      ).candidates.where((c) => c.decision.kind == 'footnote').toList();
+      expect(candidates, hasLength(6));
+      final store = _Store(pages)
+        ..savedDecisions = [
+          for (final candidate in candidates)
+            HeaderDecision(
+              key: candidate.decision.key,
+              kind: candidate.decision.kind,
+              label: candidate.decision.label,
+              excluded: true,
+            ),
+        ];
+      final noteTexts = [
+        for (final page in pages)
+          for (final note in scanPageFootnotes(page).notes)
+            for (final line in note.lines)
+              if (line.text.length >= 8) line.text,
+      ];
+      expect(noteTexts, hasLength(6));
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech);
+      await _turnOn(tester);
+      await _read(tester);
+      var guard = 0;
+      while (speech.isSpeaking && guard++ < 80) {
+        await _finish(tester, speech);
+      }
+
+      expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+      expect(find.text('Dipnotlar'), findsNothing, reason: 'no new prompt');
+      final spoken = speech.spoken.join(' ').replaceAll(RegExp(r'\s+'), ' ');
+      expect(spoken, isNotEmpty);
+      for (final text in noteTexts) {
+        expect(spoken, isNot(contains(text)));
+        expect(
+          pages.map((p) => p.text).join(' '),
+          contains(text),
+          reason: 'the stored text is untouched',
+        );
+      }
     });
 
     testWidgets('keeps the speed across pages', (tester) async {

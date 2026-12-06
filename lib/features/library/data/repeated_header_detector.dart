@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import '../../listening/services/sentence_splitter.dart';
 import 'document_page.dart';
+import 'footnote_detector.dart';
+import 'ocr_line_mapping.dart';
 import 'page_ocr_layout.dart';
 
 class HeaderOccurrence {
@@ -71,6 +73,9 @@ HeaderAnalysis analyzeRepeatedHeaders({
   required List<DocumentPage> pages,
   required List<HeaderDecision> savedDecisions,
 }) {
+  // Older records may lack ranges because of an earlier mapping limitation;
+  // they are re-derived here, in memory only, and only when verifiable.
+  pages = [for (final page in pages) withRemappedLayout(page)];
   final headerLines = <_LocatedLine>[];
   final numberLines = <_LocatedLine>[];
   for (final page in [
@@ -137,10 +142,10 @@ HeaderAnalysis analyzeRepeatedHeaders({
     ...anchoredNumbers,
     ..._layoutNumberCandidates(spots, anchoredRanges),
   ]);
-  final matchedCandidates = _matchSavedDecisions(
-    uniqueCandidates,
-    savedDecisions,
-  );
+  final matchedCandidates = _matchSavedDecisions([
+    ...uniqueCandidates,
+    ..._footnoteCandidates(pages, uniqueCandidates),
+  ], savedDecisions);
   final matchedKeys = {
     for (final candidate in matchedCandidates) candidate.decision.key,
   };
@@ -157,6 +162,63 @@ HeaderAnalysis analyzeRepeatedHeaders({
 
 String _rangeKey(HeaderOccurrence occurrence) =>
     '${occurrence.pageId}:${occurrence.range.start}:${occurrence.range.end}';
+
+/// One candidate per detected footnote, each with its own decision key tied
+/// to the page, every line range and the text. A note that touches a header
+/// or page-number range is dropped rather than shared.
+List<HeaderCandidate> _footnoteCandidates(
+  List<DocumentPage> pages,
+  List<HeaderCandidate> others,
+) {
+  final occupied = <int, List<SentenceSpan>>{};
+  for (final candidate in others) {
+    for (final occurrence in candidate.occurrences) {
+      occupied.putIfAbsent(occurrence.pageId, () => []).add(occurrence.range);
+    }
+  }
+  final result = <HeaderCandidate>[];
+  for (final page in pages) {
+    final blocked = occupied[page.id] ?? const <SentenceSpan>[];
+    for (final note in scanPageFootnotes(page).notes) {
+      final overlaps = note.lines.any(
+        (line) => blocked.any(
+          (range) =>
+              line.range.start < range.end && range.start < line.range.end,
+        ),
+      );
+      if (overlaps) continue;
+      final text = note.lines.map((line) => line.text).join(' ');
+      final evidence = note.lines
+          .map((line) => '${line.range.start}:${line.range.end}:${line.text}')
+          .join('|');
+      result.add(
+        HeaderCandidate(
+          decision: HeaderDecision(
+            key:
+                'footnote:${page.id}:${note.lines.first.range.start}:'
+                '${note.lines.last.range.end}:${_stableHash(evidence)}',
+            kind: 'footnote',
+            label:
+                'Dipnot: ${text.length > 80 ? '${text.substring(0, 80)}…' : text}',
+            excluded: false,
+          ),
+          occurrences: [
+            for (final line in note.lines)
+              HeaderOccurrence(
+                pageId: page.id,
+                pageNumber: page.position + 1,
+                text: line.text,
+                centerX: line.centerX,
+                centerY: line.centerY,
+                range: line.range,
+              ),
+          ],
+        ),
+      );
+    }
+  }
+  return result;
+}
 
 class _LayoutNumberSpot {
   const _LayoutNumberSpot(
@@ -569,6 +631,7 @@ bool _savedDecisionMatches(HeaderDecision saved, HeaderCandidate candidate) {
         _headerKeysNear(saved.key, candidate.decision.key) ||
         _isLegacyHeaderKey(saved.key);
   }
+  if (saved.kind == 'footnote') return saved.key == candidate.decision.key;
   if (saved.kind != 'page_number') return false;
   if (saved.key == candidate.decision.key) return true;
   final legacy = RegExp(r'^page-number:(left|right):(\d+)$')

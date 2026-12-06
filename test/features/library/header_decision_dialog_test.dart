@@ -389,4 +389,215 @@ void main() {
       isA<HeaderDecision>().having((item) => item.excluded, 'excluded', false),
     ]);
   });
+
+  group('footnote choices', () {
+    HeaderCandidate note(int id, int page, int start, String text) =>
+        HeaderCandidate(
+          decision: HeaderDecision(
+            key: 'footnote:$id:$start',
+            kind: 'footnote',
+            label: 'Dipnot: $text',
+            excluded: false,
+          ),
+          occurrences: [
+            HeaderOccurrence(
+              pageId: id,
+              pageNumber: page,
+              text: text,
+              centerX: 0.3,
+              centerY: 0.95,
+              range: SentenceSpan(start, start + text.length),
+            ),
+          ],
+        );
+
+    final candidates = [
+      note(7, 3, 40, '7. Üçüncü sayfadaki not.'),
+      note(5, 1, 10, '1. Birinci sayfadaki not.'),
+      note(5, 1, 80, '2. İkinci not.'),
+    ];
+
+    Future<Future<List<HeaderDecision>?> Function()> open(
+      WidgetTester tester, {
+      List<HeaderDecision> decisions = const [],
+    }) async {
+      List<HeaderDecision>? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<List<HeaderDecision>>(
+                  context: context,
+                  builder: (_) => HeaderDecisionDialog(
+                    candidates: candidates,
+                    decisions: decisions,
+                  ),
+                );
+              },
+              child: const Text('Aç'),
+            ),
+          ),
+        ),
+      );
+      return () async => result;
+    }
+
+    final all = find.byKey(const ValueKey('footnotes-all'));
+    bool? master(WidgetTester tester) =>
+        tester.widget<CheckboxListTile>(all).value;
+
+    Future<void> show(WidgetTester tester) async {
+      await tester.tap(find.text('Aç'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('has its own card, starts unselected and is not a header', (
+      tester,
+    ) async {
+      await open(tester);
+      await show(tester);
+      expect(find.text('Dipnotlar'), findsOneWidget);
+      expect(
+        find.text('Bulunan dipnotları sesli okumada atla'),
+        findsOneWidget,
+      );
+      expect(find.text('Üst başlıklar'), findsNothing);
+      expect(find.text('Sayfa numaraları'), findsNothing);
+      expect(master(tester), isFalse);
+      expect(find.text('1. sayfa'), findsNothing, reason: 'review is closed');
+    });
+
+    testWidgets('lists notes in page order and selects them all at once', (
+      tester,
+    ) async {
+      final result = await open(tester);
+      await show(tester);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(master(tester), isTrue);
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. sayfa'), findsNWidgets(2));
+      expect(find.text('3. sayfa'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('1. Birinci sayfadaki not.')).dy,
+        lessThan(tester.getTopLeft(find.text('2. İkinci not.')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('2. İkinci not.')).dy,
+        lessThan(tester.getTopLeft(find.text('7. Üçüncü sayfadaki not.')).dy),
+      );
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      final decisions = (await result())!;
+      expect(decisions, hasLength(3));
+      expect(
+        decisions.every((d) => d.kind == 'footnote' && d.excluded),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+      'one note can be taken out and review does not change choices',
+      (tester) async {
+        final result = await open(tester);
+        await show(tester);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bulunanları incele'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('2. İkinci not.'));
+        await tester.pumpAndSettle();
+        expect(master(tester), isNull, reason: 'partial selection');
+        await tester.tap(find.text('Bulunanları incele'));
+        await tester.pumpAndSettle();
+        expect(
+          master(tester),
+          isNull,
+          reason: 'closing review changes nothing',
+        );
+        await tester.tap(find.text('Kaydet'));
+        await tester.pumpAndSettle();
+        final decisions = {
+          for (final d in (await result())!) d.key: d.excluded,
+        };
+        expect(decisions, {
+          'footnote:7:40': true,
+          'footnote:5:10': true,
+          'footnote:5:80': false,
+        });
+      },
+    );
+
+    testWidgets('an earlier approval is shown and can be undone per note', (
+      tester,
+    ) async {
+      final result = await open(
+        tester,
+        decisions: const [
+          HeaderDecision(
+            key: 'footnote:5:10',
+            kind: 'footnote',
+            label: 'Dipnot: 1. Birinci sayfadaki not.',
+            excluded: true,
+          ),
+        ],
+      );
+      await show(tester);
+      expect(master(tester), isNull);
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1. Birinci sayfadaki not.'));
+      await tester.pumpAndSettle();
+      expect(master(tester), isFalse);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect((await result())!.every((d) => !d.excluded), isTrue);
+    });
+
+    testWidgets('cancelling saves nothing', (tester) async {
+      final result = await open(tester);
+      await show(tester);
+      await tester.tap(all);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(await result(), isNull);
+    });
+
+    testWidgets('stays usable with large text on a narrow screen', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: MaterialApp(
+            home: Scaffold(
+              body: HeaderDecisionDialog(
+                candidates: [
+                  note(
+                    5,
+                    1,
+                    10,
+                    '1. Çok uzun bir kaynak açıklaması birden fazla satıra '
+                    'yayılır ve büyük yazı boyutunda da taşmamalıdır.',
+                  ),
+                ],
+                decisions: const [],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.ensureVisible(find.text('Bulunanları incele'));
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.textContaining('Çok uzun'));
+      expect(find.textContaining('Çok uzun'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

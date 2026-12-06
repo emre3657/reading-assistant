@@ -5,6 +5,7 @@ import 'fake_reading_positions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
+import 'package:reading_assistant/features/library/data/footnote_detector.dart';
 import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
@@ -13,6 +14,7 @@ import 'package:reading_assistant/features/library/presentation/saved_document_s
 
 import '../listening/fake_speech_service.dart';
 import '../listening/fake_preferences_store.dart';
+import 'footnote_test_support.dart';
 
 // Fake store and fake speech engine: these tests cover our own UI and state
 // handling. The real SQLite file and the real TTS engine are not exercised.
@@ -293,7 +295,128 @@ Future<void> _startReading(WidgetTester tester) async {
   await tester.pump();
 }
 
+// The speech chunker normalises spaces, so compare with single spaces.
+String _spokenText(FakeSpeechService speech) =>
+    speech.spoken.join(' ').replaceAll(RegExp(r'\s+'), ' ');
+
 void main() {
+  group('footnotes at the start of reading', () {
+    DocumentPage notesPage() => realFootnotePage(10, id: 701, position: 0);
+
+    Future<FakeDocumentStore> open(
+      WidgetTester tester,
+      FakeSpeechService speech,
+    ) async {
+      final page = notesPage();
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page];
+      await _show(
+        tester,
+        store,
+        speech,
+        pageId: 701,
+        pageNumber: 1,
+        disableAnimations: true,
+      );
+      return store;
+    }
+
+    final noteTexts = [
+      for (final note in scanPageFootnotes(realFootnotePage(10)).notes)
+        for (final line in note.lines) line.text,
+    ];
+
+    // Each utterance stays pending in the fake engine until it is finished.
+    Future<void> speakAll(WidgetTester tester, FakeSpeechService speech) async {
+      var guard = 0;
+      while (speech.isSpeaking && guard++ < 60) {
+        speech.finishCurrent();
+        await tester.pumpAndSettle();
+      }
+    }
+
+    testWidgets(
+      'are offered in the existing prompt and skipped once approved',
+      (tester) async {
+        final speech = FakeSpeechService();
+        final store = await open(tester, speech);
+        await _startReading(tester);
+
+        expect(find.text('Dipnotlar'), findsOneWidget);
+        expect(find.byType(AlertDialog), findsOneWidget, reason: 'one prompt');
+        expect(
+          tester
+              .widget<CheckboxListTile>(
+                find.byKey(const ValueKey('footnotes-all')),
+              )
+              .value,
+          isFalse,
+          reason: 'nothing is selected by default',
+        );
+        await tester.tap(find.byKey(const ValueKey('footnotes-all')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Kaydet'));
+        await tester.pumpAndSettle();
+
+        expect(
+          store.decisions.where((d) => d.kind == 'footnote' && d.excluded),
+          hasLength(4),
+        );
+        await speakAll(tester, speech);
+        final spoken = _spokenText(speech);
+        expect(spoken, isNotEmpty);
+        for (final text in noteTexts) {
+          expect(spoken, isNot(contains(text)));
+        }
+        expect(
+          find.text(notesPage().text),
+          findsOneWidget,
+          reason: 'the displayed text keeps the notes',
+        );
+      },
+    );
+
+    testWidgets('unapproved footnotes are still read', (tester) async {
+      final speech = FakeSpeechService();
+      await open(tester, speech);
+      await _startReading(tester);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      await speakAll(tester, speech);
+
+      final spoken = _spokenText(speech);
+      for (final text in noteTexts) {
+        expect(spoken, contains(text));
+      }
+    });
+
+    testWidgets('cancelling the prompt starts nothing and saves nothing', (
+      tester,
+    ) async {
+      final speech = FakeSpeechService();
+      final store = await open(tester, speech);
+      await _startReading(tester);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+
+      expect(speech.spoken, isEmpty);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('decided footnotes are not asked about again', (tester) async {
+      final speech = FakeSpeechService();
+      await open(tester, speech);
+      await _startReading(tester);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      await _stopReading(tester);
+
+      await _startReading(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(speech.spoken, hasLength(greaterThan(1)));
+    });
+  });
+
   group('reader exclusion management', () {
     testWidgets(
       'manages the document without interrupting the current reading',
