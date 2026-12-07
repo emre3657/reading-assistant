@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-enum AddPageSource { camera, gallery }
+enum AddPageSource { camera, gallery, scanner }
 
 Future<AddPageSource?> chooseAddPageSource(BuildContext context) =>
     showDialog<AddPageSource>(
@@ -27,6 +27,17 @@ Future<AddPageSource?> chooseAddPageSource(BuildContext context) =>
                 alignment: Alignment.centerLeft,
                 heightFactor: 1,
                 child: Text('Galeriden seç'),
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, AddPageSource.scanner),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: const Align(
+                alignment: Alignment.centerLeft,
+                heightFactor: 1,
+                child: Text('Belge tara'),
               ),
             ),
           ),

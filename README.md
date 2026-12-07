@@ -14,6 +14,7 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 
 - Galeriden görsel seçme, önizleme, değiştirme ve kaldırma.
 - Kamerayla fotoğraf çekip aynı önizleme ve metin çıkarma akışında kullanma.
+- “Belge tara” ile tek veya birden fazla sayfayı tarayıp mevcut metin çıkarma ve taslak akışına ekleme. Fotoğraf çekme ve galeri seçenekleri ayrıca kullanılabilir; bir görsel değiştirilirken yalnız bir sayfa taranır.
 - Görseli sola veya sağa 90° döndürme.
 - OCR öncesinde dört köşesi düzenlenebilen ve içinden sürüklenerek taşınabilen manuel kırpma ve perspektif düzeltme; mevcut metin varsa uygulamadan önce onay isteme. Bu işlem kitap kıvrımını düzeltmez.
 - Latin karakter modeliyle cihaz üzerinde metin çıkarma.
@@ -23,6 +24,8 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 - Başarılı OCR sonrasında metin biçimlendirme bölümüne otomatik kaydırma.
 
 OCR satırları konumlarına göre okuma sırasına yerleştirilmeye çalışılır. Ham metinde boş paragraf satırları varsa veya metin satırlarla kesin eşleşmiyorsa ham sıra korunur. “Satırları birleştir” seçeneği basılı satır sonlarını birleştirir; yerleşimden başlık, paragraf, liste ve belirgin dize ayrımlarını, ayrıca satır sonunda tireyle bölünmüş kelimeleri tahmin eder. Bu ayrımlar kesin değildir. Yeni görsel taslaklarında varsayılan olarak açıktır ve OCR öncesinde veya sırasında değiştirilebilir. Kapatıldığında satır sonları gösterilir; elle düzenleme varsa önce onay istenir. Ham OCR sonucu oturumda korunur.
+
+Belge tarayıcı Android'de ML Kit’in tam modunu, iOS'ta VisionKit'i kullanır. Android'de tarayıcı bileşenleri ilk kullanımda Google Play Services tarafından indirilebilir; çevrimdışı ilk açılış garanti değildir. ML Kit açılamazsa paket bildirim vermeden kendi manuel kırpma yoluna geçebilir; bu yol büyük görselleri küçültüp JPEG olarak kaydeder. “Fotoğraf çek” alternatifi kullanılabilir. iOS tarayıcısı bazı cihazlarda kullanılamayabilir ve çoklu taramada sınırı aşan sayfaları sonradan atar; uygulama sayıyı bildirir. Görsel değiştirmede fazladan sayfa varsa hiçbir değişiklik uygulanmaz. Tarama sonrasında ikinci bir kırpma otomatik açılmaz; sonuç üzerinde mevcut kırpma ve döndürme araçları kullanılabilir. Tarayıcı işlemesi OCR başarısını garanti etmez.
 
 ### Sesli okuma
 
@@ -82,6 +85,7 @@ Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarke
 - Metinler yerel SQLite veritabanında tutulur. İçerik bilgileri `documents`, sayfalar `pages`, mevcut OCR satır geometrisi `page_ocr_layout`, içerik bazlı üst satır, sayfa numarası ve dipnot kararları `document_header_decisions` tablosundadır.
 - Okuma hızı, yazı boyutu, metin hizalaması, satır aralığı, cümle takibi ve otomatik sonraki sayfa tercihleri uygulama genelinde cihazda saklanır.
 - Fotoğraflar kayıtlı içeriğin parçası olarak saklanmaz; kullanıcının galerisindeki orijinaller silinmez.
+- Taramalar işlem sırasında uygulamaya özel geçici alanda tutulur. Paket çıktıları kopyalama sonrasında temizlenmeye çalışılır; uygulamanın kopyaları taslakta veya OCR işleminde kullanıldıkları sürece korunur. Temizleme başarısız olursa veya işlem sırasında uygulama sonlandırılırsa geçici dosyalar kalabilir. Android paketinin yedekleme kuralları uygulamaya özel harici `Pictures` dizinini sistem bulut yedeği ve cihaz aktarımından çıkarır; mevcut Android otomatik yedekleme varsayılanları diğer uygulama verileri için devam eder.
 - OCR satır metni, koordinatları ve görsel boyutları eşleşen OCR metniyle birlikte sayfa kaydedildiğinde yerel olarak saklanır. Metin düzenlenirse satır-metni eşlemesi geçersizleştirilir; ham OCR bilgisi kaynak olarak korunur ve artık otomatik dışlama için kullanılmaz. Eski kayıtlar ile elle yazılmış veya eşlemesi bulunmayan sayfalarda OCR yerleşimi olmayabilir. Satır sonu tireleriyle birleşen ardışık satırlar önceden eşlemeyi kesiyordu; eşleme düzeltildi. Eski kayıtlarda boş kalan satır aralıkları, yalnızca sayfa metni OCR metniyle aynıysa ve her aralık kendi satır metnini tam kapsıyorsa analiz sırasında bellekte yeniden türetilir; veritabanına ve kayıtlı metne hiçbir şey yazılmaz.
 
 Android OCR modeli uygulamayla paketlenir; ilk kullanımda model indirmek gerekmez. Android **release** derlemesinde `INTERNET` izni kaldırılmıştır ve bu yapılandırmayla OCR emülatörde doğrulanmıştır. Debug/profile sürümleri geliştirme için internet izni taşıyabilir.
@@ -127,5 +131,6 @@ Testler arayüz/controller akışlarını, metin biçimlendirmeyi, cümle bölme
 - Android, sayfa eklerken kamera açıkken uygulamayı sonlandırırsa fotoğraf yanlış içeriğe uygulanmaz; ilgili sayfada yeniden çekmek gerekir.
 - Android, mevcut içeriğe çoklu görsel seçilirken uygulamayı sonlandırırsa görseller yanlış içeriğe eklenmez; seçim ilgili içerikten tekrarlanmalıdır.
 - Android, mevcut taslağa görsel ekleme veya taslaktaki görseli değiştirme sırasında uygulamayı sonlandırırsa kaydedilmemiş taslak kurtarılamaz; işlem yeniden yapılmalıdır.
+- İşletim sistemi tarayıcı açıkken uygulama sürecini sonlandırırsa tarama sonucu ve kaydedilmemiş taslaklar kurtarılmayabilir. Android yedek tarayıcısında büyük fotoğraflar paket tarafından yaklaşık 2048 piksel ölçeğine indirilebilir; normal kamera karşılaştırma için korunmuştur.
 
 Kod ve çalışma kuralları için [Copilot talimatlarına](.github/copilot-instructions.md) bakın.

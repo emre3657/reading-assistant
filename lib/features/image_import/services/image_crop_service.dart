@@ -5,20 +5,24 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
 import 'crop_geometry.dart';
+import 'owned_image.dart';
 
-class OwnedCrop {
+class OwnedCrop implements OwnedImage {
   OwnedCrop._(this.path, this._directory);
 
+  @override
   final String path;
   final Directory _directory;
   int _references = 1;
 
+  @override
   OwnedCrop retain() {
     if (_references <= 0) throw StateError('Crop has already been released');
     _references++;
     return this;
   }
 
+  @override
   Future<void> release() async {
     if (_references <= 0) throw StateError('Crop has already been released');
     _references--;

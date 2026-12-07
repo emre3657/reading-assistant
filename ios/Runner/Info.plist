@@ -16,6 +16,11 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Okuma Asistanı</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>tr</string>
+	</array>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,7 +32,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Seçtiğiniz fotoğraftaki metni okuyabilmek için fotoğraf kitaplığınıza erişim gerekir.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Fotoğraf çekerek metin oluşturabilmek için kameranıza erişim gerekir.</string>
+	<string>Fotoğraf çekerek veya belge tarayarak metin oluşturabilmek için kameranıza erişim gerekir.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

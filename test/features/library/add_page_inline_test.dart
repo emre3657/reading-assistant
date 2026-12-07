@@ -114,6 +114,8 @@ void main() {
     expect(tester.widget<TextButton>(save).onPressed, isNull);
     expect(error, findsNothing);
 
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Metin yaz veya yapıştır'));
     await tester.tap(find.text('Metin yaz veya yapıştır'));
     await tester.pumpAndSettle();

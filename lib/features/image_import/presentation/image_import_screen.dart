@@ -26,6 +26,7 @@ import '../../library/data/page_ocr_layout.dart';
 import '../services/image_picker_service.dart';
 import '../services/image_rotation_service.dart';
 import '../services/crop_geometry.dart';
+import '../services/document_scanner_service.dart';
 import '../services/text_recognition_service.dart';
 
 import 'image_import_controller.dart';
@@ -44,6 +45,7 @@ class ImageImportScreen extends StatefulWidget {
     this.pickerService = const ImagePickerService(),
     this.textRecognitionService = const TextRecognitionService(),
     this.rotationService = const ImageRotationService(),
+    this.scannerService = const DocumentScannerService(),
     this.previewImageBuilder = fileImageProvider,
     this.speechService,
     this.returnText = false,
@@ -66,6 +68,7 @@ class ImageImportScreen extends StatefulWidget {
   final ImagePickerService pickerService;
   final TextRecognitionService textRecognitionService;
   final ImageRotationService rotationService;
+  final DocumentScannerService scannerService;
   final PreviewImageBuilder previewImageBuilder;
 
   /// An injected service remains owned by its caller.
@@ -526,6 +529,97 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     }
   }
 
+  Future<void> _scanImages() async {
+    if (_pickingBatch ||
+        _controller.isBusy ||
+        _listening.isActive ||
+        _pageLocked) {
+      return;
+    }
+    final replace =
+        _controller.hasImage ||
+        widget.batchController != null ||
+        widget.returnText;
+    setState(() {
+      _pickingBatch = true;
+      _pickerActive = true;
+    });
+    ScannedImages? result;
+    try {
+      try {
+        result = await widget.scannerService.scan(
+          limit: replace ? 1 : maxImagesPerSession,
+        );
+      } catch (error, stack) {
+        debugPrint('Belge taranamadı: $error\n$stack');
+        if (mounted) {
+          _showScanMessage(
+            'Belge taranamadı. Kamera iznini kontrol edebilir veya '
+            'Fotoğraf çek seçeneğini kullanabilirsin.',
+          );
+        }
+        return;
+      }
+      if (!mounted || result == null || result.images.isEmpty) return;
+      setState(() => _pickerActive = false);
+      if (replace && (result.discardedPages > 0 || result.images.length != 1)) {
+        _showScanMessage('Görsel değiştirmek için yalnız bir sayfa tarayın.');
+        return;
+      }
+      if (result.discardedPages > 0) {
+        _showScanMessage(
+          '${result.discardedPages} sayfa sınırı aştığı için alınmadı; '
+          'ilk ${result.images.length} sayfa kullanılacak.',
+        );
+      }
+      if (result.images.length == 1) {
+        if (_controller.hasEditedText) {
+          final confirmed = await _confirm(
+            title: 'Düzenlediğin metin silinsin mi?',
+            content: 'Yeni görsel seçilirse düzenlediğin metin silinecek. Metin henüz kaydedilmedi.',
+            confirmLabel: 'Metni sil ve değiştir',
+          );
+          if (!mounted || !confirmed) return;
+        }
+        final image = result.images.single;
+        _controller.applySelectedFile(XFile(image.path), ownedImage: image);
+        setState(() => _manualEntry = false);
+      } else {
+        if (_addingPage &&
+            (_controller.hasImage ||
+                _controller.textController.text.isNotEmpty)) {
+          final confirmed = await _confirm(
+            title: 'Mevcut sayfa taslağı kapatılsın mı?',
+            content:
+                'Toplu kayıt tamamlanırsa mevcut sayfa taslağın kapatılacak. '
+                'Toplu işlemden kaydetmeden çıkarsan taslağın korunur.',
+            confirmLabel: 'Toplu işleme devam et',
+          );
+          if (!mounted || !confirmed) return;
+        }
+        await _openBatch([
+          for (final image in result.images) XFile(image.path),
+        ], scannedImages: result.images);
+      }
+    } finally {
+      try {
+        if (result != null) await result.release();
+      } finally {
+        if (mounted) {
+          setState(() {
+            _pickingBatch = false;
+            _pickerActive = false;
+          });
+        }
+      }
+    }
+  }
+
+  void _showScanMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _addPages() async {
     if (_pickingBatch ||
         _controller.isBusy ||
@@ -539,42 +633,66 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       if (!mounted || source == null) return;
       setState(() => _pickerActive = true);
       final List<XFile> files;
+      ScannedImages? scanned;
       try {
         if (source == AddPageSource.camera) {
           final file = await widget.pickerService.takePhoto(
             recoverToHome: false,
           );
           files = [?file];
-        } else {
+        } else if (source == AddPageSource.gallery) {
           files = await widget.pickerService.pickMultipleFromGallery(
             recoverToHome: false,
             limit: maxImagesPerSession - 1,
           );
+        } else {
+          scanned = await widget.scannerService.scan(
+            limit: maxImagesPerSession - 1,
+          );
+          files = [
+            for (final image in scanned?.images ?? <ScannedImage>[])
+              XFile(image.path),
+          ];
         }
-      } catch (_) {
+      } catch (error, stack) {
+        debugPrint('Sayfalar eklenemedi: $error\n$stack');
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Görseller eklenemedi. Tekrar deneyebilirsin.'),
-            ),
+          _showScanMessage(
+            source == AddPageSource.scanner
+                ? 'Belge taranamadı. Fotoğraf çek seçeneğini kullanabilir veya tekrar deneyebilirsin.'
+                : 'Görseller eklenemedi. Tekrar deneyebilirsin.',
           );
         }
         return;
       }
-      if (!mounted || files.isEmpty) return;
-      setState(() => _pickerActive = false);
-      final remaining = maxImagesPerSession - 1;
-      if (files.length > remaining) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Bu taslağa en fazla $remaining sayfa daha ekleyebilirsin.',
+      try {
+        if (!mounted || files.isEmpty) return;
+        setState(() => _pickerActive = false);
+        final remaining = maxImagesPerSession - 1;
+        if (files.length > remaining) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Bu taslağa en fazla $remaining sayfa daha ekleyebilirsin.',
+              ),
             ),
-          ),
+          );
+          return;
+        }
+        if (scanned != null && scanned.discardedPages > 0) {
+          _showScanMessage(
+            '${scanned.discardedPages} sayfa sınırı aştığı için alınmadı; '
+            'ilk ${files.length} sayfa kullanılacak.',
+          );
+        }
+        await _openBatch(
+          files,
+          initialController: _controller,
+          scannedImages: scanned?.images,
         );
-        return;
+      } finally {
+        if (scanned != null) await scanned.release();
       }
-      await _openBatch(files, initialController: _controller);
     } finally {
       if (mounted) {
         setState(() {
@@ -588,6 +706,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   Future<void> _openBatch(
     List<XFile> files, {
     ImageImportController? initialController,
+    List<ScannedImage>? scannedImages,
   }) async {
     final savedCount = await Navigator.of(context).push<int>(
       MaterialPageRoute(
@@ -598,6 +717,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
             pickerService: widget.pickerService,
             textRecognitionService: widget.textRecognitionService,
             rotationService: widget.rotationService,
+            scannerService: widget.scannerService,
+            scannedImages: scannedImages,
             previewImageBuilder: widget.previewImageBuilder,
             speechService: _listening.speechService,
             store: _store,
@@ -1755,6 +1876,35 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           label: const Text('Fotoğraf çek'),
                         ),
                       ],
+                      if (widget.batchController != null) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: listeningTransitioning
+                              ? null
+                              : () => _afterListeningConfirmation(
+                                  title: 'Fotoğraf çekilsin mi?',
+                                  content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
+                                  action: () => _selectImage(camera: true),
+                                ),
+                          icon: const Icon(Icons.camera_alt_outlined),
+                          label: const Text('Fotoğraf çek'),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('scan-document'),
+                        onPressed: listeningTransitioning || _pickingBatch
+                            ? null
+                            : () => _afterListeningConfirmation(
+                                title: 'Belge taransın mı?',
+                                content: 'Belge taramak için sesli okuma durdurulacak.',
+                                action: _scanImages,
+                              ),
+                        icon: const Icon(Icons.document_scanner_outlined),
+                        label: Text(
+                          hasImage ? 'Belge tarayarak değiştir' : 'Belge tara',
+                        ),
+                      ),
                     ],
                     if (!widget.returnText &&
                         !hasImage &&

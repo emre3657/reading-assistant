@@ -10,6 +10,7 @@ import '../../library/presentation/save_document_dialog.dart';
 import '../../listening/services/speech_service.dart';
 import '../../listening/presentation/reading_preferences.dart';
 import '../services/image_picker_service.dart';
+import '../services/document_scanner_service.dart';
 import '../services/image_rotation_service.dart';
 import '../services/text_recognition_service.dart';
 import 'image_import_controller.dart';
@@ -23,6 +24,8 @@ class MultiPageScreen extends StatefulWidget {
     required this.pickerService,
     required this.textRecognitionService,
     required this.rotationService,
+    this.scannerService = const DocumentScannerService(),
+    this.scannedImages,
     required this.previewImageBuilder,
     this.speechService,
     this.store,
@@ -37,6 +40,8 @@ class MultiPageScreen extends StatefulWidget {
   final ImagePickerService pickerService;
   final TextRecognitionService textRecognitionService;
   final ImageRotationService rotationService;
+  final DocumentScannerService scannerService;
+  final List<ScannedImage>? scannedImages;
   final PreviewImageBuilder previewImageBuilder;
   final SpeechService? speechService;
   final DocumentStore? store;
@@ -92,17 +97,20 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
       _validationStarted = page.controller.hasEncounteredEmptyOcr;
       page.controller.addListener(_changed);
     }
-    _appendFiles(widget.files);
+    _appendFiles(widget.files, scannedImages: widget.scannedImages);
   }
 
-  void _appendFiles(List<XFile> files) {
-    for (final file in files) {
+  void _appendFiles(List<XFile> files, {List<ScannedImage>? scannedImages}) {
+    assert(scannedImages == null || scannedImages.length == files.length);
+    for (var index = 0; index < files.length; index++) {
+      final file = files[index];
       final controller = ImageImportController(
         pickerService: widget.pickerService,
         textRecognitionService: widget.textRecognitionService,
         rotationService: widget.rotationService,
         previewImageBuilder: widget.previewImageBuilder,
         initialFile: file,
+        initialOwnedImage: scannedImages?[index],
       )..addListener(_changed);
       _pages.add(_PageDraft(_nextId++, controller));
     }
@@ -119,35 +127,56 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
       final source = await chooseAddPageSource(context);
       if (!mounted || source == null) return;
       final List<XFile> files;
+      ScannedImages? scanned;
       try {
         if (source == AddPageSource.camera) {
           final file = await widget.pickerService.takePhoto(
             recoverToHome: false,
           );
           files = [?file];
-        } else {
+        } else if (source == AddPageSource.gallery) {
           files = await widget.pickerService.pickMultipleFromGallery(
             recoverToHome: false,
             limit: remaining,
           );
+        } else {
+          scanned = await widget.scannerService.scan(limit: remaining);
+          files = [
+            for (final image in scanned?.images ?? <ScannedImage>[])
+              XFile(image.path),
+          ];
         }
-      } catch (_) {
+      } catch (error, stack) {
+        debugPrint('Sayfalar eklenemedi: $error\n$stack');
         if (mounted) {
-          setState(
-            () => _error = 'Görseller eklenemedi. Tekrar deneyebilirsin.',
-          );
+          setState(() {
+            _error = source == AddPageSource.scanner
+                ? 'Belge taranamadı. Fotoğraf çek seçeneğini kullanabilir veya tekrar deneyebilirsin.'
+                : 'Görseller eklenemedi. Tekrar deneyebilirsin.';
+          });
         }
         return;
       }
-      if (!mounted || files.isEmpty) return;
-      if (files.length > remaining) {
-        setState(
-          () => _error =
-              'Bu taslağa en fazla $remaining sayfa daha ekleyebilirsin.',
-        );
-        return;
+      try {
+        if (!mounted || files.isEmpty) return;
+        if (files.length > remaining) {
+          setState(
+            () => _error =
+                'Bu taslağa en fazla $remaining sayfa daha ekleyebilirsin.',
+          );
+          return;
+        }
+        setState(() {
+          _appendFiles(files, scannedImages: scanned?.images);
+          if (scanned != null && scanned.discardedPages > 0) {
+            _error =
+                '${scanned.discardedPages} sayfa sınırı aştığı için alınmadı; '
+                'ilk ${files.length} sayfa eklendi.';
+          }
+        });
+      } finally {
+        if (scanned != null) await scanned.release();
       }
-      setState(() => _appendFiles(files));
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -263,6 +292,7 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
                 pickerService: widget.pickerService,
                 textRecognitionService: widget.textRecognitionService,
                 rotationService: widget.rotationService,
+                scannerService: widget.scannerService,
                 store: _store,
                 previewImageBuilder: widget.previewImageBuilder,
                 speechService: widget.speechService,

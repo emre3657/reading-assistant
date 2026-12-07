@@ -14,6 +14,7 @@ import '../services/image_rotation_service.dart';
 import '../services/ocr_result.dart';
 import '../services/ocr_reading_order.dart';
 import '../services/ocr_text_formatter.dart';
+import '../services/owned_image.dart';
 import '../services/text_recognition_service.dart';
 
 /// Creates the image used to preview a picked file.
@@ -60,6 +61,7 @@ class ImageImportController extends ChangeNotifier {
     required this.previewImageBuilder,
     this.cropService = const ImageCropService(),
     XFile? initialFile,
+    OwnedImage? initialOwnedImage,
   }) {
     textController.addListener(_onTextChanged);
     if (initialFile != null) {
@@ -70,6 +72,7 @@ class ImageImportController extends ChangeNotifier {
           previewImageBuilder(initialFile),
         ),
       );
+      _ownedCrop = initialOwnedImage?.retain();
     }
   }
 
@@ -95,7 +98,7 @@ class ImageImportController extends ChangeNotifier {
   bool _isCropping = false;
   bool _hasEncounteredEmptyOcr = false;
   bool _disposed = false;
-  OwnedCrop? _ownedCrop;
+  OwnedImage? _ownedCrop;
 
   /// Text last placed in the field by the app (OCR or joined text); null when
   /// there is no OCR result. Used to tell whether the user edited the text.
@@ -114,7 +117,7 @@ class ImageImportController extends ChangeNotifier {
 
   ImageSelection? get selection => _selection;
   bool get hasImage => _selection != null;
-  OwnedCrop? retainOwnedImage() => _ownedCrop?.retain();
+  OwnedImage? retainOwnedImage() => _ownedCrop?.retain();
 
   /// Clockwise quarter turns (0-3) applied to the preview and to OCR input.
   /// Reset for every new selection.
@@ -256,7 +259,7 @@ class ImageImportController extends ChangeNotifier {
     _releaseAfterFrame(oldCrop);
   }
 
-  void _releaseAfterFrame(OwnedCrop? crop) {
+  void _releaseAfterFrame(OwnedImage? crop) {
     if (crop == null) return;
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => unawaited(crop.release()),
@@ -469,11 +472,12 @@ class ImageImportController extends ChangeNotifier {
     return true;
   }
 
-  void applySelectedFile(XFile file) {
+  void applySelectedFile(XFile file, {OwnedImage? ownedImage}) {
     if (_disposed || isBusy) return;
     _replaceSelection(
       ImageSelection(++_lastSelectionId, file, previewImageBuilder(file)),
     );
+    _ownedCrop = ownedImage?.retain();
     _errorMessage = null;
     _infoMessage = null;
     _notify();
