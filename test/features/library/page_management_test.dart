@@ -70,6 +70,9 @@ class _PageStore extends FakePreferencesStore with FakeReadingPositions {
   }
 
   @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
+
+  @override
   Future<DocumentPage> appendPage({
     required int documentId,
     required String text,
@@ -204,7 +207,7 @@ void main() {
       await _show(tester, store);
       await tester.tap(find.byKey(const ValueKey('page-70')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ayraç koy'));
       await tester.pumpAndSettle();
@@ -213,7 +216,7 @@ void main() {
         tester
             .widget<PopupMenuButton<String>>(
               find.ancestor(
-                of: find.byTooltip('Ayraç seçenekleri'),
+                of: find.byTooltip('Okuma seçenekleri'),
                 matching: find.byType(PopupMenuButton<String>),
               ),
             )
@@ -247,7 +250,7 @@ void main() {
       await tester.pumpAndSettle();
       await tapReadingControl(tester, 'Duraklat');
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ayraç koy'));
       await tester.pumpAndSettle();
@@ -259,7 +262,7 @@ void main() {
       expect(store.positions[7]?.sentenceIndex, 2);
       expect(store.bookmarks[7]?.sentenceIndex, 1);
       final writes = store.positionWrites;
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ayraca git'));
       await tester.pumpAndSettle();
@@ -351,7 +354,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SavedDocumentScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+    await tester.tap(find.byTooltip('Okuma seçenekleri'));
     await tester.pumpAndSettle();
     expect(find.text('Ayracı kaldır').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -367,7 +370,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> action(String name) async {
-        await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+        await tester.tap(find.byTooltip('Okuma seçenekleri'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(name));
         await tester.pump();
@@ -497,6 +500,7 @@ void main() {
       71,
     );
     expect(speech.spoken, isEmpty);
+    expect(find.textContaining('Kaldığın yer işaretlendi.'), findsOneWidget);
     await tapReadingControl(tester, 'Sesli oku');
     await tester.pumpAndSettle();
     expect(speech.spoken.single, 'İki. ');
@@ -513,6 +517,101 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Kaldığın yerden devam et'), findsOneWidget);
+  });
+
+  for (final failure in ['prepare', 'rate', 'speak']) {
+    testWidgets('resume position survives $failure failure and retry', (
+      tester,
+    ) async {
+      final store = _PageStore()
+        ..storedPages = const [
+          DocumentPage(
+            id: 71,
+            documentId: 7,
+            position: 0,
+            text: 'Bir. İki. Üç.',
+          ),
+        ]
+        ..positions[7] = const ReadingPosition(
+          pageId: 71,
+          sentenceIndex: 1,
+          pageText: 'Bir. İki. Üç.',
+        );
+      final speech = FakeSpeechService();
+      if (failure == 'prepare') speech.prepareError = StateError('prepare');
+      if (failure == 'rate') speech.rateError = StateError('rate');
+      await _show(tester, store, speech: speech);
+      await tester.tap(find.text('Kaldığın yerden devam et'));
+      await tester.pumpAndSettle();
+      await tapReadingControl(tester, 'Sesli oku');
+      await tester.pumpAndSettle();
+      if (failure == 'speak') {
+        expect(speech.spoken.last, 'İki. ');
+        speech.failCurrent();
+        await tester.pumpAndSettle();
+      }
+      speech.prepareError = null;
+      speech.rateError = null;
+      await tapReadingControl(tester, 'Sesli oku');
+      await tester.pumpAndSettle();
+      expect(speech.spoken.last, 'İki. ');
+      await tapReadingControl(tester, 'Durdur');
+      await tester.pumpAndSettle();
+      await tapReadingControl(tester, 'Sesli oku');
+      await tester.pumpAndSettle();
+      expect(speech.spoken.last, 'Bir. ');
+    });
+  }
+
+  testWidgets('resume reveals a distant position without starting speech', (
+    tester,
+  ) async {
+    final text = List.generate(
+      100,
+      (index) => 'Cümle $index tamamlandı.',
+    ).join('\n');
+    final store = _PageStore()
+      ..storedPages = [
+        DocumentPage(id: 71, documentId: 7, position: 0, text: text),
+      ]
+      ..positions[7] = ReadingPosition(
+        pageId: 71,
+        sentenceIndex: 90,
+        pageText: text,
+      );
+    final speech = FakeSpeechService();
+    await _show(tester, store, speech: speech);
+    await tester.tap(find.text('Kaldığın yerden devam et'));
+    await tester.pumpAndSettle();
+    final scroll = tester.widget<SingleChildScrollView>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('saved-reading-text')),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first,
+    );
+    expect(scroll.controller!.offset, greaterThan(0));
+    final editable = tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: find.byKey(const ValueKey('saved-reading-text')),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .renderEditable;
+    final span = splitSentences(text)[90];
+    final boxes = editable.getBoxesForSelection(
+      TextSelection(baseOffset: span.start, extentOffset: span.end),
+    );
+    expect(boxes, isNotEmpty);
+    final point = editable.localToGlobal(boxes.first.toRect().center);
+    final viewport = tester.getRect(find.byWidget(scroll));
+    expect(viewport.contains(point), isTrue);
+    expect(speech.spoken, isEmpty);
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    expect(speech.spoken.last.trim(), 'Cümle 90 tamamlandı.');
   });
 
   testWidgets(

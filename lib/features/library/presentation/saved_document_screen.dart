@@ -39,6 +39,7 @@ class SavedDocumentScreen extends StatefulWidget {
     this.pageNumber,
     this.initialSentence,
     this.revealInitialSentence = false,
+    this.highlightInitialSentence = false,
     this.store,
     this.speechService,
     this.onUpdated,
@@ -52,6 +53,7 @@ class SavedDocumentScreen extends StatefulWidget {
   final int? pageNumber;
   final int? initialSentence;
   final bool revealInitialSentence;
+  final bool highlightInitialSentence;
 
   /// Defaults to [DocumentStore.instance].
   final DocumentStore? store;
@@ -70,6 +72,8 @@ class SavedDocumentScreen extends StatefulWidget {
 }
 
 enum _ExitChoice { keepEditing, discard, save }
+
+enum _ExclusionsErrorChoice { retry, readAll }
 
 class _PreviousPage extends StatefulWidget {
   const _PreviousPage({
@@ -215,7 +219,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   bool _managingReadingExclusions = false;
   bool _exitInProgress = false;
   bool _allowPop = false;
+  bool _pagesLoading = false;
+  bool _pageLoadError = false;
   int? _resumeSentence;
+  bool _resumeHighlightVisible = false;
   int? _selectedSentence;
   int? _pendingReadFrom;
   int? _selectedOffset;
@@ -292,6 +299,15 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     _readController.addListener(_onReaderSelectionChanged);
     _listening.addListener(_onListeningChanged);
     _scrollController.addListener(_scheduleAnchorUpdate);
+
+    final initialSentences = splitSentences(_saved.text);
+    if (widget.highlightInitialSentence &&
+        _resumeSentence != null &&
+        _resumeSentence! >= 0 &&
+        _resumeSentence! < initialSentences.length) {
+      _resumeHighlightVisible = true;
+      _readController.selectSentence(initialSentences[_resumeSentence!]);
+    }
 
     WidgetsBinding.instance.addObserver(this);
     if (widget.revealInitialSentence && _resumeSentence != null) {
@@ -401,12 +417,22 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   }
 
   Future<void> _loadPages() async {
+    if (_pagesLoading) return;
+    final pageId = _pageId;
+    setState(() => _pagesLoading = true);
     try {
       final pages = await _store.pages(_saved.id);
-      if (!mounted) return;
-      setState(() => _pages = pages);
+      if (!mounted || pageId != _pageId) return;
+      setState(() {
+        _pages = pages;
+        _pageLoadError = false;
+      });
     } catch (_) {
-      // Without a page list the navigation row stays hidden.
+      if (mounted && pageId == _pageId) {
+        setState(() => _pageLoadError = true);
+      }
+    } finally {
+      if (mounted) setState(() => _pagesLoading = false);
     }
   }
 
@@ -827,6 +853,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     _readController.text = target.text;
     setState(() {
       _pages = pages;
+      _pageLoadError = false;
       _pageId = target.id;
       _pageNumber = index + 1;
       _resumeSentence = null;
@@ -861,6 +888,11 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     final finishedNow =
         status == ListeningStatus.completed &&
         _lastStatus != ListeningStatus.completed;
+    if (finishedNow ||
+        (status == ListeningStatus.idle &&
+            _lastStatus == ListeningStatus.stopping)) {
+      _resumeSentence = null;
+    }
     _lastStatus = status;
     if (status == ListeningStatus.failed || status == ListeningStatus.idle) {
       _pendingReadFrom = null;
@@ -881,6 +913,11 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   }
 
   void _saveListeningPosition(int sentenceIndex) {
+    if (_resumeSentence != null) _resumeSentence = sentenceIndex;
+    if (_resumeHighlightVisible && mounted) {
+      setState(() => _resumeHighlightVisible = false);
+      _readController.selectSentence(null);
+    }
     if (_pendingReadFrom == sentenceIndex) {
       _pendingReadFrom = null;
       if (mounted && _selectedSentence == sentenceIndex) {
@@ -963,12 +1000,25 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       final nextPage = pages[index + 1];
       final text = nextPage.text;
       final readable = text.trim().isNotEmpty;
-      final decisions = await _store.headerDecisions(_saved.id);
+      HeaderAnalysis? headerAnalysis;
+      while (!stale()) {
+        try {
+          final decisions = await _store.headerDecisions(_saved.id);
+          if (stale()) return;
+          headerAnalysis = analyzeRepeatedHeaders(
+            pages: pages,
+            savedDecisions: decisions,
+          );
+          break;
+        } catch (_) {
+          if (stale()) return;
+          final choice = await _askExclusionsError();
+          if (stale() || choice == null) return;
+          if (choice == _ExclusionsErrorChoice.retry) continue;
+          break;
+        }
+      }
       if (stale()) return;
-      final headerAnalysis = analyzeRepeatedHeaders(
-        pages: pages,
-        savedDecisions: decisions,
-      );
       final completed = await _transitionToPage(pages, index + 1, true);
       if (!completed || stale()) return;
       setState(() {
@@ -979,7 +1029,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         unawaited(
           _listening.start(
             text,
-            excludedRanges: headerAnalysis.excludedRanges(nextPage.id),
+            excludedRanges:
+                headerAnalysis?.excludedRanges(nextPage.id) ?? const [],
           ),
         );
       } else {
@@ -1185,84 +1236,135 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     required String text,
   }) async {
     try {
-      final cachedPages = _pages;
-      final currentPageIsCached =
-          cachedPages?.any((page) => page.id == pageId && page.text == text) ??
-          false;
-      final pages = currentPageIsCached
-          ? cachedPages!
-          : await _store.pages(_saved.id);
-      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-      final savedDecisions = await _store.headerDecisions(_saved.id);
-      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-      var analysis = analyzeRepeatedHeaders(
-        pages: pages,
-        savedDecisions: savedDecisions,
-      );
-      final decidedKeys = savedDecisions
-          .map((decision) => decision.key)
-          .toSet();
-      final unreviewed = analysis.candidates
-          .where((candidate) => !decidedKeys.contains(candidate.decision.key))
-          .toList();
-      if (unreviewed.isNotEmpty) {
-        if (!mounted) return;
-        final answers = await showDialog<List<HeaderDecision>>(
-          context: context,
-          builder: (_) => HeaderDecisionDialog(
-            candidates: unreviewed,
-            decisions: const [],
-            title: 'Sesli okumada atlanacaklar',
-            description:
-                'İşaretlediklerin yalnızca sesli okumadan çıkarılır. '
-                'Kayıtlı sayfa metni değişmez.',
+      while (_isCurrentListeningStart(requestToken, pageId, text)) {
+        List<SentenceSpan> excludedRanges;
+        try {
+          final cachedPages = _pages;
+          final currentPageIsCached =
+              cachedPages?.any(
+                (page) => page.id == pageId && page.text == text,
+              ) ??
+              false;
+          final pages = currentPageIsCached
+              ? cachedPages!
+              : await _store.pages(_saved.id);
+          if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+          final savedDecisions = await _store.headerDecisions(_saved.id);
+          if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+          var analysis = analyzeRepeatedHeaders(
+            pages: pages,
+            savedDecisions: savedDecisions,
+          );
+          final decidedKeys = savedDecisions
+              .map((decision) => decision.key)
+              .toSet();
+          final unreviewed = analysis.candidates
+              .where(
+                (candidate) => !decidedKeys.contains(candidate.decision.key),
+              )
+              .toList();
+          if (unreviewed.isNotEmpty) {
+            if (!mounted) return;
+            final answers = await showDialog<List<HeaderDecision>>(
+              context: context,
+              builder: (_) => HeaderDecisionDialog(
+                candidates: unreviewed,
+                decisions: const [],
+                title: 'Sesli okumada atlanacaklar',
+                description:
+                    'İşaretlediklerin yalnızca sesli okumadan çıkarılır. '
+                    'Kayıtlı sayfa metni değişmez.',
+              ),
+            );
+            if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+                answers == null) {
+              return;
+            }
+            await _store.saveHeaderDecisions(
+              documentId: _saved.id,
+              decisions: answers,
+            );
+            if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+            final updatedDecisions = await _store.headerDecisions(_saved.id);
+            if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+            analysis = analyzeRepeatedHeaders(
+              pages: pages,
+              savedDecisions: updatedDecisions,
+            );
+          }
+          DocumentPage? currentPage;
+          for (final page in pages) {
+            if (page.id == pageId && page.text == text) {
+              currentPage = page;
+              break;
+            }
+          }
+          if (pageId != null && currentPage == null) {
+            throw StateError(
+              'The current page does not match the stored text.',
+            );
+          }
+          excludedRanges = currentPage == null
+              ? const []
+              : analysis.excludedRanges(currentPage.id);
+        } catch (_) {
+          if (!mounted ||
+              !_isCurrentListeningStart(requestToken, pageId, text)) {
+            return;
+          }
+          final choice = await _askExclusionsError();
+          if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+              choice == null) {
+            return;
+          }
+          if (choice == _ExclusionsErrorChoice.retry) continue;
+          excludedRanges = const [];
+        }
+        if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+        _followKey.currentState?.newSession();
+        unawaited(
+          _listening.start(
+            text,
+            initialSentence: initialSentence,
+            excludedRanges: excludedRanges,
           ),
         );
-        if (!_isCurrentListeningStart(requestToken, pageId, text) ||
-            answers == null) {
-          return;
-        }
-        await _store.saveHeaderDecisions(
-          documentId: _saved.id,
-          decisions: answers,
-        );
-        if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-        final updatedDecisions = await _store.headerDecisions(_saved.id);
-        if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-        analysis = analyzeRepeatedHeaders(
-          pages: pages,
-          savedDecisions: updatedDecisions,
-        );
+        return;
       }
-      DocumentPage? currentPage;
-      for (final page in pages) {
-        if (page.id == pageId && page.text == text) {
-          currentPage = page;
-          break;
-        }
-      }
-      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-      _resumeSentence = null;
-      _followKey.currentState?.newSession();
-      unawaited(
-        _listening.start(
-          text,
-          initialSentence: initialSentence,
-          excludedRanges: currentPage == null
-              ? const []
-              : analysis.excludedRanges(currentPage.id),
-        ),
-      );
-    } catch (_) {
-      if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-      _showMessage('Sesli okuma seçimleri denetlenemedi; tüm metin okunacak.');
-      _resumeSentence = null;
-      _followKey.currentState?.newSession();
-      unawaited(_listening.start(text, initialSentence: initialSentence));
     } finally {
       _clearListeningStartPending(requestToken);
     }
   }
+
+  Future<_ExclusionsErrorChoice?> _askExclusionsError() =>
+      showDialog<_ExclusionsErrorChoice>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text('Sesli okuma seçimleri denetlenemedi'),
+          content: const Text(
+            'Atlanacaklar uygulanamadı. Tekrar deneyebilir veya bu '
+            'okumada tüm metni okuyabilirsin. Kayıtlı seçimler değişmez.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Vazgeç'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_ExclusionsErrorChoice.retry),
+              child: const Text('Tekrar dene'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext)
+                      .pop(_ExclusionsErrorChoice.readAll),
+              child: const Text('Tüm metni oku'),
+            ),
+          ],
+        ),
+      );
 
   bool _isCurrentListeningStart(int requestToken, int? pageId, String text) =>
       mounted &&
@@ -1303,11 +1405,12 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     _selectedSentence = null;
     _selectedOffset = null;
     _selectedLine = null;
+    _resumeHighlightVisible = false;
     _readController.selectSentence(null);
   }
 
   void _dismissSentenceSelection() {
-    if (_selectedSentence != null && mounted) {
+    if ((_selectedSentence != null || _resumeHighlightVisible) && mounted) {
       setState(_clearSentenceSelection);
     }
   }
@@ -1451,6 +1554,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       render.localToGlobal(hitBox.bottomRight),
     );
     setState(() {
+      _resumeHighlightVisible = false;
       _selectedSentence = index;
       _selectedOffset = hit;
       _selectedLine = Rect.fromPoints(topLeft, bottomRight);
@@ -1870,7 +1974,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           ),
           if (_pageId != null)
             PopupMenuButton<String>(
-              tooltip: 'Ayraç seçenekleri',
+              tooltip: 'Okuma seçenekleri',
               enabled:
                   !_bookmarkBusy &&
                   !_transitioning &&
@@ -1965,6 +2069,41 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
+                                  if (_pageLoadError) ...[
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        'Sayfalar yüklenemedi. Tekrar deneyebilirsin.',
+                                        style: TextStyle(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                        ),
+                                      ),
+                                    ),
+                                    Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: TextButton(
+                                        onPressed: _pagesLoading
+                                            ? null
+                                            : _loadPages,
+                                        child: Text(
+                                          _pagesLoading
+                                              ? 'Yükleniyor…'
+                                              : 'Tekrar dene',
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  if (_resumeHighlightVisible) ...[
+                                    const Text(
+                                      'Kaldığın yer işaretlendi. Dinlemek için '
+                                      'Sesli oku düğmesine bas.',
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
                                   Text(
                                     _pageNumber == null
                                         ? document.category.label

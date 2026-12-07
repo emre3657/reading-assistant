@@ -158,6 +158,7 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
     int number, {
     int? initialSentence,
     bool revealInitialSentence = false,
+    bool highlightInitialSentence = false,
   }) async {
     if (_busy || _error != null) return;
     setState(() => _opening = true);
@@ -179,6 +180,7 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
               pageNumber: number,
               initialSentence: initialSentence,
               revealInitialSentence: revealInitialSentence,
+              highlightInitialSentence: highlightInitialSentence,
               store: _store,
               speechService: widget.speechService,
               onUpdated: () {
@@ -732,6 +734,8 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
                                     _pages[index],
                                     index + 1,
                                     initialSentence: position.sentenceIndex,
+                                    revealInitialSentence: true,
+                                    highlightInitialSentence: true,
                                   );
                                 }
                               },

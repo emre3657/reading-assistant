@@ -26,6 +26,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Object? updateError;
   Completer<void>? updateGate;
   Completer<void>? headerDecisionsGate;
+  Object? headerDecisionsError;
   Completer<void>? saveDecisionsGate;
   List<HeaderDecision> decisions = [];
   int saveDecisionsCalls = 0;
@@ -92,6 +93,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Future<List<HeaderDecision>> headerDecisions(int documentId) async {
     headerDecisionsCalls++;
     await headerDecisionsGate?.future;
+    if (headerDecisionsError != null) throw headerDecisionsError!;
     return List.of(decisions);
   }
 
@@ -184,7 +186,7 @@ DocumentPage _pageWithHeader(int id, int position) {
 }
 
 Future<void> _openExclusions(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+  await tester.tap(find.byTooltip('Okuma seçenekleri'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Sesli okumada atlanacaklar'));
   await tester.pumpAndSettle();
@@ -300,6 +302,126 @@ String _spokenText(FakeSpeechService speech) =>
     speech.spoken.join(' ').replaceAll(RegExp(r'\s+'), ' ');
 
 void main() {
+  group('exclusion loading errors', () {
+    for (final readAll in [false, true]) {
+      testWidgets(
+        readAll
+            ? 'reading everything requires an explicit choice'
+            : 'retry applies the existing exclusion decisions',
+        (tester) async {
+          final pages = [_pageWithHeader(701, 0), _pageWithHeader(702, 1)];
+          final candidate = analyzeRepeatedHeaders(
+            pages: pages,
+            savedDecisions: const [],
+          ).candidates.single;
+          final decision = HeaderDecision(
+            key: candidate.decision.key,
+            kind: candidate.decision.kind,
+            label: candidate.decision.label,
+            excluded: true,
+          );
+          final store = FakeDocumentStore([_doc(text: pages.first.text)])
+            ..pagesOverride = pages
+            ..decisions = [decision]
+            ..headerDecisionsError = StateError('disk');
+          final speech = FakeSpeechService();
+          await _show(
+            tester,
+            store,
+            speech,
+            pageId: 701,
+            pageNumber: 1,
+            disableAnimations: true,
+          );
+          await _startReading(tester);
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Sesli okuma seçimleri denetlenemedi'),
+            findsOneWidget,
+          );
+          expect(speech.spoken, isEmpty);
+          if (!readAll) store.headerDecisionsError = null;
+          await tester.tap(
+            find.text(readAll ? 'Tüm metni oku' : 'Tekrar dene'),
+          );
+          await tester.pumpAndSettle();
+          expect(speech.spoken, isNotEmpty);
+          expect(speech.spoken.first.contains('Kitap Başlığı'), readAll);
+          expect(store.saveDecisionsCalls, 0);
+          expect(store.decisions.single.excluded, isTrue);
+        },
+      );
+    }
+
+    testWidgets('cancelling the error leaves reading and decisions unchanged', (
+      tester,
+    ) async {
+      final store = FakeDocumentStore([_doc()])
+        ..headerDecisionsError = StateError('disk');
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 700);
+      await _startReading(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(speech.spoken, isEmpty);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('a mismatched stored page does not silently read all', (
+      tester,
+    ) async {
+      final store = FakeDocumentStore([_doc()])
+        ..pagesOverride = const [
+          DocumentPage(
+            id: 700,
+            documentId: 7,
+            position: 0,
+            text: 'Başka metin.',
+          ),
+        ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 700);
+      await _startReading(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Sesli okuma seçimleri denetlenemedi'), findsOneWidget);
+      expect(speech.spoken, isEmpty);
+      await tester.tap(find.text('Tüm metni oku'));
+      await tester.pumpAndSettle();
+      expect(speech.spoken.first, contains('Birinci cümle'));
+    });
+
+    testWidgets(
+      'a stale error dialog cannot start speech after backgrounding',
+      (tester) async {
+        final store = FakeDocumentStore([_doc()])
+          ..headerDecisionsError = StateError('disk');
+        final speech = FakeSpeechService();
+        await _show(tester, store, speech, pageId: 700);
+        await _startReading(tester);
+        await tester.pumpAndSettle();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        await tester.tap(find.text('Tüm metni oku'));
+        await tester.pumpAndSettle();
+        expect(speech.spoken, isEmpty);
+        expect(store.saveDecisionsCalls, 0);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+      },
+    );
+  });
+
   group('footnotes at the start of reading', () {
     DocumentPage notesPage() => realFootnotePage(10, id: 701, position: 0);
 
@@ -491,12 +613,12 @@ void main() {
       final store = FakeDocumentStore([_doc()])
         ..headerDecisionsGate = Completer<void>();
       await _show(tester, store, FakeSpeechService(), pageId: 700);
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sesli okumada atlanacaklar'));
       await tester.pumpAndSettle();
       expect(store.headerDecisionsCalls, 1);
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       final item = tester.widget<PopupMenuItem<String>>(
         find.ancestor(
@@ -520,7 +642,7 @@ void main() {
       await tester.tap(find.text('Kaydet'));
       await tester.pumpAndSettle();
       expect(store.saveDecisionsCalls, 1);
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       final item = tester.widget<PopupMenuItem<String>>(
         find.ancestor(

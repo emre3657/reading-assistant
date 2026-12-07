@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/theme_settings_dialog.dart';
@@ -140,6 +141,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   bool _pageSaving = false;
   bool _pageExitInProgress = false;
   bool _allowPagePop = false;
+  String? _lastSavedHomeText;
+  int? _lastSavedHomeSelectionId;
   String? _pageError;
   bool _pageHasHadValidText = false;
   bool _pageTextError = false;
@@ -153,6 +156,11 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   bool get _creating => widget.createFromLibrary;
   bool get _addingPage =>
       widget.onSavePage != null || widget.onSavePageWithLayout != null;
+  bool get _hasUnsavedHomeContent =>
+      (_controller.textController.text.isNotEmpty &&
+          _controller.textController.text != _lastSavedHomeText) ||
+      (_controller.hasImage &&
+          _controller.selection?.id != _lastSavedHomeSelectionId);
   DocumentStore get _store =>
       widget.store ?? _preferences?.store ?? DocumentStore.instance;
   bool get _pageLocked =>
@@ -1088,6 +1096,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         return;
       }
 
+      _lastSavedHomeText = text;
+      _lastSavedHomeSelectionId = _controller.selection?.id;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Metin kaydedildi.')));
     } finally {
@@ -1204,6 +1214,44 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     }
   }
 
+  Future<void> _requestHomeExit() async {
+    if (_pageLocked || _controller.isBusy || _allowPagePop) return;
+    setState(() => _pageExitInProgress = true);
+    try {
+      if (_hasUnsavedHomeContent) {
+        final discard = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            scrollable: true,
+            title: const Text('Kaydedilmemiş içerik var'),
+            content: const Text('Çıkarsan kaydedilmemiş içerik kaybolacak.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Vazgeç'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Kaydetmeden çık'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || discard != true) return;
+      }
+      if (!mounted) return;
+      if (Navigator.of(context).canPop()) {
+        setState(() => _allowPagePop = true);
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted) Navigator.of(context).pop();
+      } else {
+        await SystemNavigator.pop();
+      }
+    } finally {
+      if (mounted) setState(() => _pageExitInProgress = false);
+    }
+  }
+
   Future<void> _openLibrary() async {
     if (_controller.isBusy ||
         (_listening.isActive &&
@@ -1299,7 +1347,19 @@ class _ImageImportScreenState extends State<ImageImportScreen>
           if (widget.returnText || widget.batchController != null) {
             return screen;
           }
-          if (!_creating) return screen;
+          if (!_creating) {
+            return PopScope(
+              canPop:
+                  _allowPagePop ||
+                  (!_pageLocked &&
+                      !_controller.isBusy &&
+                      !_hasUnsavedHomeContent),
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) unawaited(_requestHomeExit());
+              },
+              child: screen,
+            );
+          }
           return PopScope(
             canPop: _allowPagePop,
             onPopInvokedWithResult: (didPop, _) {

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/reading_preferences.dart';
@@ -33,6 +34,9 @@ class _Store extends DocumentStore with FakeReadingPositions {
     if (pagesError != null) throw pagesError!;
     return pageList;
   }
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
 
   @override
   Future<bool> updatePageText({
@@ -152,6 +156,27 @@ Future<void> _goToPage(WidgetTester tester, String number) async {
 }
 
 void main() {
+  testWidgets(
+    'initial page load error is visible and retry restores navigation',
+    (tester) async {
+      final store = _Store(_threePages())..pagesError = StateError('disk');
+      await _show(tester, store, FakeSpeechService());
+      expect(find.textContaining('Sayfalar yüklenemedi.'), findsOneWidget);
+      expect(_next, findsNothing);
+      store.pagesError = null;
+      store.pagesGate = Completer<void>();
+      await tester.tap(find.text('Tekrar dene'));
+      await tester.pump();
+      expect(find.text('Yükleniyor…'), findsOneWidget);
+      expect(store.pagesCalls, 2);
+      store.pagesGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sayfalar yüklenemedi.'), findsNothing);
+      expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+      expect(_pageButtonEnabled(_next), isTrue);
+    },
+  );
+
   group('direct page navigation', () {
     testWidgets('uses stored order with gaps and reordered pages', (
       tester,

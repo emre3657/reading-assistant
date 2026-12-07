@@ -59,7 +59,7 @@ Devam et, mevcut cümlenin başından okur. Okuma sırasında hız değiştirili
 - Genel görünüm ayarındaki “Sayfa görünümü” Sade veya kâğıt tonlu Kitap olarak tüm ana metinlere uygulanır ve cihazda saklanır.
 - Ana menüdeki “Tema” ile Sistem/Açık/Koyu görünümü ve Turkuaz, Mavi, Mor veya Yeşil paleti seçilebilir; seçimler cihazda ve yedekte saklanır.
 - Kayıtlı sayfa okuma ayarlarında isteğe bağlı Yumuşak belirme, Dikey kayma veya kıvrımlı Sayfa çevirme geçişi ve önizlemesi bulunur; sistemin hareket azaltma tercihi uygulanır.
-- Son dinlenen sayfa ve cümle cihazda saklanır; içerik sayfalarında “Kaldığın yerden devam et” ile açılıp Sesli oku'ya basıldığında cümlenin başından okunur. Sayfa metni değiştirilirse konum geçersiz olur; son sayfa tamamlanınca temizlenir.
+- Son dinlenen sayfa ve cümle cihazda saklanır; “Kaldığın yerden devam et” konumu gösterir, Sesli oku'ya basıldığında cümlenin başından okunur. Seslendirme başlatılamazsa tekrar denemede konum korunur. Sayfa metni değiştirilirse konum geçersiz olur; son sayfa tamamlanınca temizlenir.
 - Her içeriğe bir manuel ayraç konabilir; okumaya devam etmek ayracı taşımaz. “Ayraca git” okumayı başlatmadan işaretli cümleyi açar. İşaretli sayfanın metni değişirse ayraç sayfanın başına döner.
 - Okuma ayarlarında ayraç biçimi (Şerit, Kurdele veya Köşe ayracı) ve rengi seçilebilir; okuma başlarken görsel ayraç çekilir, kayıtlı konum korunur.
 - Aynı içerikte tekrar eden üst satırlar, üstte veya altta ayrı algılanan sayfa numaraları ve sayfa altındaki numaralı dipnotlar için sesli okuma öncesi aday onayı sunulur; dipnotlar okuma başlangıcındaki mevcut onay penceresinde sorulur, otomatik sayfa geçişinde yeniden sorulmaz. Seçimler yalnızca sesli okumayı etkiler; metin silinmez. İçerik ve kayıtlı sayfa menüsündeki “Sesli okumada atlanacaklar” ile belge genelindeki kararlar incelenip geri alınabilir. Okuma sırasında kaydedilen seçimler sonraki okuma başlatıldığında uygulanır. Sayfa numaraları ve dipnotlar tek seçimle topluca atlanabilir; “Bulunanları incele” bölümünde yanlış bulunanlar tek tek seçimden çıkarılır. Her numaranın ve her dipnotun kararı `document_header_decisions` tablosunda ayrı satırdır ve yedeğe dahildir; sonradan bulunan dipnotlar önceki onaylarla atlanmaz. Düzenlenmiş veya yerleşimi eşleşmeyen metinlerde aday çıkarılmaz; dört basamaklı sayılar ve başka metinle aynı OCR satırındaki numaralar güvenilir ayrım yapılamadığından önerilmez.
@@ -77,7 +77,7 @@ Yedek UTF-8 JSON biçimindedir: kökte `format: reading-assistant`, `version: 3`
 
 Son sayfa silindiğinde içerik kaydı korunur ve yeniden sayfa eklenebilir. Silme sonrasında kalan sayfalar ekranda kesintisiz numaralanır.
 
-Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarken düzenlemeye devam etme, kaydetmeden çıkma veya kaydedip çıkma seçenekleri sunulur. Kaydetme hatasında taslak korunur.
+Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarken düzenlemeye devam etme, kaydetmeden çıkma veya kaydedip çıkma seçenekleri sunulur. Ana ekranda kaydedilmemiş içerikle çıkış için onay istenir. Kaydetme hatasında taslak korunur. Sesli okumada atlanacaklar denetlenemezse yeniden denenebilir veya yalnız o okuma için tüm metin açıkça seçilebilir.
 
 ## Çevrimdışı çalışma ve veriler
 

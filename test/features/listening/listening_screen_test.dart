@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -117,6 +118,83 @@ Future<FakeSpeechService> _openWithText(
 }
 
 void main() {
+  for (final paused in [false, true]) {
+    testWidgets(
+      'home exit cancellation preserves ${paused ? 'paused' : 'active'} reading',
+      (tester) async {
+        final speech = await _openWithText(tester, text: 'Bir. İki.');
+        await tapReadingControl(tester, 'Sesli oku');
+        await tester.pumpAndSettle();
+        if (paused) {
+          await tapReadingControl(tester, 'Duraklat');
+          await tester.pumpAndSettle();
+        }
+        final stops = speech.stopCalls;
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Kaydedilmemiş içerik var'), findsOneWidget);
+        await tester.tap(find.text('Vazgeç'));
+        await tester.pumpAndSettle();
+        expect(speech.stopCalls, stops);
+        expect(speech.isSpeaking, !paused);
+        expect(
+          tester.widget<TextField>(_fieldFinder).controller!.text,
+          'Bir. İki.',
+        );
+      },
+    );
+  }
+
+  testWidgets('confirming home exit invokes the platform exit', (tester) async {
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await _openWithText(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kaydetmeden çık'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'SystemNavigator.pop'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    'a selected image without extracted text also requires exit confirmation',
+    (tester) async {
+      await tester.pumpWidget(
+        ReadingAssistantApp(
+          store: FakePreferencesStore(),
+          pickerService: FakeImagePickerService(
+            onPick: () async => XFile('/tmp/a.jpg'),
+          ),
+          previewImageBuilder: (file) => ControlledImageProvider(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Galeriden görsel seç'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Kaydedilmemiş içerik var'), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(find.text('Görseli değiştir'), findsOneWidget);
+    },
+  );
+
   for (final paused in [false, true]) {
     testWidgets(
       'edit confirmation cancellation preserves ${paused ? 'paused' : 'active'} reading',
@@ -449,6 +527,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(store.documents.single.text, 'Bir. İki.');
         expect(find.byTooltip('Devam et'), findsOneWidget);
+        expect(
+          tester
+              .widget<PopScope>(
+                find
+                    .descendant(
+                      of: find.byType(ImageImportScreen),
+                      matching: find.byWidgetPredicate(
+                        (widget) => widget is PopScope,
+                      ),
+                    )
+                    .first,
+              )
+              .canPop,
+          isTrue,
+        );
 
         if (!initiallyPaused) {
           await tapReadingControl(tester, 'Devam et');

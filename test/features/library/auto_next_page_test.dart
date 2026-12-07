@@ -35,6 +35,7 @@ class _Store extends DocumentStore with FakeReadingPositions {
   Completer<void>? pagesGate;
   int pagesCalls = 0;
   int updateCalls = 0;
+  Object? decisionsError;
   List<HeaderDecision> savedDecisions = [];
 
   @override
@@ -56,8 +57,10 @@ class _Store extends DocumentStore with FakeReadingPositions {
   }
 
   @override
-  Future<List<HeaderDecision>> headerDecisions(int documentId) async =>
-      savedDecisions;
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async {
+    if (decisionsError != null) throw decisionsError!;
+    return savedDecisions;
+  }
 
   @override
   Future<bool> updatePageText({
@@ -286,7 +289,7 @@ void main() {
       expect(store.bookmarks, isEmpty);
       await _closeSettings(tester);
       expect(find.byKey(const ValueKey('visual-bookmark')), findsNothing);
-      await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+      await tester.tap(find.byTooltip('Okuma seçenekleri'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ayraç koy'));
       await tester.pumpAndSettle();
@@ -613,7 +616,7 @@ void main() {
       await _show(tester, store, speech, preferences: preferences);
 
       Future<void> jump() async {
-        await tester.tap(find.byTooltip('Ayraç seçenekleri'));
+        await tester.tap(find.byTooltip('Okuma seçenekleri'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Ayraca git'));
         await tester.pump();
@@ -1019,6 +1022,57 @@ void main() {
   });
 
   group('automatic next page', () {
+    for (final choice in ['Tekrar dene', 'Tüm metni oku', 'Vazgeç']) {
+      testWidgets(
+        'automatic transition waits for exclusion error choice: $choice',
+        (tester) async {
+          final pages = [
+            _pageWithHeader(30, 0, 'Tekrarlanan üst satır. İlk sayfa.'),
+            _pageWithHeader(10, 4, 'Tekrarlanan üst satır. İkinci sayfa.'),
+          ];
+          final store = _Store(pages);
+          final candidate = analyzeRepeatedHeaders(
+            pages: pages,
+            savedDecisions: const [],
+          ).candidates.single.decision;
+          store.savedDecisions = [
+            HeaderDecision(
+              key: candidate.key,
+              kind: candidate.kind,
+              label: candidate.label,
+              excluded: true,
+            ),
+          ];
+          final speech = FakeSpeechService();
+          await _show(tester, store, speech);
+          await _turnOn(tester);
+          await _read(tester);
+          store.decisionsError = StateError('disk');
+          await _finish(tester, speech);
+          expect(
+            find.text('Sesli okuma seçimleri denetlenemedi'),
+            findsOneWidget,
+          );
+          expect(find.text('Sayfa 1 / 2'), findsOneWidget);
+          expect(speech.spoken, hasLength(1));
+          if (choice == 'Tekrar dene') store.decisionsError = null;
+          await tester.tap(find.text(choice));
+          await tester.pumpAndSettle();
+          if (choice == 'Vazgeç') {
+            expect(find.text('Sayfa 1 / 2'), findsOneWidget);
+            expect(speech.spoken, hasLength(1));
+          } else {
+            expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+            expect(
+              speech.spoken.last.contains('Tekrarlanan üst satır.'),
+              choice == 'Tüm metni oku',
+            );
+          }
+          expect(store.savedDecisions.single.excluded, isTrue);
+        },
+      );
+    }
+
     testWidgets('is off by default and does not move at the end', (
       tester,
     ) async {
