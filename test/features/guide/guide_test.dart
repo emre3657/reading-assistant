@@ -1,846 +1,363 @@
-import '../listening/reader_controls_test_utils.dart';
-
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:reading_assistant/app.dart';
-import 'package:reading_assistant/features/guide/guide_host.dart';
-import 'package:reading_assistant/features/guide/guide_manager.dart';
+import 'package:reading_assistant/features/guide/guide_screen.dart';
+import 'package:reading_assistant/features/library/data/document_schema.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
-import 'package:reading_assistant/features/library/data/reading_position.dart';
+import 'package:reading_assistant/features/library/data/document_store.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/startup/intro_screen.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../image_import/test_doubles.dart';
 import '../listening/fake_preferences_store.dart';
 import '../listening/fake_speech_service.dart';
+import '../listening/reader_controls_test_utils.dart';
 import '../library/fake_reading_positions.dart';
 
 class _DocumentStore extends FakePreferencesStore with FakeReadingPositions {
-  _DocumentStore({this.text = 'Bir cümle.'});
-
-  final String text;
-  late final document = SavedDocument(
+  final document = SavedDocument(
     id: 1,
     title: 'Belge',
     category: DocumentCategory.note,
-    text: text,
+    text: 'Bir cümle.',
     createdAt: DateTime(2026),
   );
-  late final page = DocumentPage(
+  final page = DocumentPage(
     id: 10,
     documentId: 1,
     position: 0,
-    text: text,
+    text: 'Bir cümle.',
   );
 
   @override
   Future<List<SavedDocument>> list() async => [document];
-
   @override
   Future<SavedDocument?> getDocument(int id) async => document;
-
   @override
   Future<List<DocumentPage>> pages(int documentId) async => [page];
 }
 
-class _GatedGuideStore extends FakePreferencesStore {
-  final started = Completer<void>();
-  final gate = Completer<void>();
-  bool first = true;
-
-  @override
-  Future<void> completeGuides(Set<String> keys) async {
-    if (first) {
-      first = false;
-      started.complete();
-      await gate.future;
-    }
-    await super.completeGuides(keys);
-  }
-}
-
-Future<void> openApp(
+Future<void> _open(
   WidgetTester tester,
   FakePreferencesStore store, {
-  FakeImagePickerService? picker,
   FakeSpeechService? speech,
 }) async {
   await tester.pumpWidget(
     ReadingAssistantApp(
       store: store,
-      pickerService: picker ?? FakeImagePickerService(),
+      pickerService: FakeImagePickerService(),
       speechService: speech ?? FakeSpeechService(),
     ),
   );
   await tester.pumpAndSettle();
 }
 
-Future<void> openReader(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Kayıtlarım'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('document-1')));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('page-10')));
-  await tester.pumpAndSettle();
-}
-
-Offset characterPosition(WidgetTester tester) {
-  final field = find.byKey(const ValueKey('saved-reading-text'));
-  final editable = find.descendant(
-    of: field,
-    matching: find.byType(EditableText),
+Future<void> _openGuide(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is PopupMenuButton<String> &&
+            widget.tooltip == 'Diğer seçenekler',
+      ),
+    ),
   );
-  final render = tester.state<EditableTextState>(editable).renderEditable;
-  final box = render
-      .getBoxesForSelection(const TextSelection(baseOffset: 0, extentOffset: 1))
-      .first
-      .toRect();
-  return render.localToGlobal(box.center);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Kullanım rehberi'));
+  await tester.pumpAndSettle();
 }
 
 void main() {
-  test('reset is serialized after pending completion', () async {
-    final store = _GatedGuideStore()..guides.clear();
-    final manager = GuideManager(store);
-    await manager.load();
-    expect(manager.begin(GuideGroup.text), isTrue);
-    manager.complete(GuideGroup.text);
-    await store.started.future;
-    manager.restart();
-    expect(manager.begin(GuideGroup.home), isTrue);
-    manager.complete(GuideGroup.home);
-    store.gate.complete();
-    await manager.pendingWrites;
-    expect(store.guides, {'guide_home'});
-    manager.dispose();
-  });
+  test(
+    'new installation marker is local, absent on old installation',
+    () async {
+      sqfliteFfiInit();
+      final db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: documentDatabaseVersion,
+          onConfigure: configureDocumentDatabase,
+          onCreate: createDocumentSchema,
+        ),
+      );
+      final store = DocumentStore(databaseOpener: () async => db);
+      expect(await store.isWelcomeGuidePending(), isTrue);
+      final backup = await store.backupSnapshot();
+      expect(backup.tables.containsKey('installation_settings'), isFalse);
+      await store.restoreBackup(backup);
+      expect(await store.isWelcomeGuidePending(), isTrue);
+      await store.completeWelcomeGuide();
+      expect(await store.isWelcomeGuidePending(), isFalse);
+      await db.delete(
+        'installation_settings',
+        where: 'key = ?',
+        whereArgs: ['welcome_guide_pending'],
+      );
+      await db.insert('installation_settings', {
+        'key': 'guide_home',
+        'value': 1,
+      });
+      expect(await store.isWelcomeGuidePending(), isFalse);
+      await db.close();
+    },
+  );
 
-  testWidgets('intro precedes home guide; steps block controls and persist', (
+  test(
+    'upgrading an old empty database does not add a welcome marker',
+    () async {
+      sqfliteFfiInit();
+      final db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 15,
+          onConfigure: configureDocumentDatabase,
+          onCreate: createDocumentSchema,
+        ),
+      );
+      await db.delete(
+        'installation_settings',
+        where: 'key = ?',
+        whereArgs: ['welcome_guide_pending'],
+      );
+      await upgradeDocumentSchema(db, 15, 16);
+      final store = DocumentStore(databaseOpener: () async => db);
+      expect(await store.isWelcomeGuidePending(), isFalse);
+      expect(await store.list(), isEmpty);
+      await db.close();
+    },
+  );
+
+  testWidgets('new installation shows three steps after intro only once', (
     tester,
   ) async {
     final store = FakePreferencesStore()
       ..introCompleted = false
-      ..guides.clear();
-    var pickerCalls = 0;
+      ..welcomeGuidePending = true;
     await tester.pumpWidget(
       ReadingAssistantApp(
         store: store,
-        pickerService: FakeImagePickerService(
-          onPickMultiple: () async {
-            pickerCalls++;
-            return [];
-          },
-        ),
+        pickerService: FakeImagePickerService(),
         speechService: FakeSpeechService(),
       ),
     );
     await tester.pump();
     await tester.pump();
     expect(find.byType(IntroScreen), findsOneWidget);
-    expect(
-      find.text('Bir veya birden fazla sayfa fotoğrafı seçebilirsin.'),
-      findsNothing,
-    );
     await tester.tap(find.text('Atla'));
     await tester.pumpAndSettle();
+    expect(find.text('Adım 1 / 3'), findsOneWidget);
+    expect(find.text('Görsel ekle'), findsOneWidget);
     expect(
-      find.text('Bir veya birden fazla sayfa fotoğrafı seçebilirsin.'),
-      findsOneWidget,
-    );
-    final semantics = tester.ensureSemantics();
-    expect(
-      find.bySemanticsLabel(
-        'Adım 1/3. Bir veya birden fazla sayfa fotoğrafı seçebilirsin.',
+      find.textContaining(
+        'Galeriden görsel seç, Fotoğraf çek veya Belge tara ile başla. '
+        'İstersen Metin yaz veya yapıştır ile devam et.',
       ),
       findsOneWidget,
     );
-    expect(
-      tester
-          .widgetList<ExcludeSemantics>(
-            find.ancestor(
-              of: find.text('Galeriden görsel seç'),
-              matching: find.byType(ExcludeSemantics),
-            ),
-          )
-          .any((widget) => widget.excluding),
-      isTrue,
-    );
-    semantics.dispose();
-    await tester.tap(find.text('Galeriden görsel seç'), warnIfMissed: false);
-    expect(pickerCalls, 0);
     await tester.tap(find.text('İleri'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Sayfanın fotoğrafını çekerek başlayabilirsin.'),
-      findsOneWidget,
-    );
+    expect(find.text('Adım 2 / 3'), findsOneWidget);
+    expect(find.text('Metni hazırla'), findsOneWidget);
+    await tester.tap(find.text('Geri'));
+    await tester.pumpAndSettle();
+    expect(find.text('Adım 1 / 3'), findsOneWidget);
     await tester.tap(find.text('İleri'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kendin yazabilir veya yapıştırabilirsin.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Tamam'));
+    await tester.tap(find.text('İleri'));
     await tester.pumpAndSettle();
-    expect(store.guides, contains('guide_home'));
-    expect(store.introCompleted, isTrue);
+    expect(find.text('Adım 3 / 3'), findsOneWidget);
+    expect(find.text('Dinle ve sakla'), findsOneWidget);
+    await tester.tap(find.text('Başla'));
+    await tester.pumpAndSettle();
+    expect(store.welcomeGuidePending, isFalse);
+    expect(find.text('Galeriden görsel seç'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-    await openApp(tester, store);
-    expect(
-      find.text('Bir veya birden fazla sayfa fotoğrafı seçebilirsin.'),
-      findsNothing,
-    );
+    await _open(tester, store);
+    expect(find.byType(WelcomeGuide), findsNothing);
   });
 
-  testWidgets('back completes only active group and menu restarts all guides', (
+  testWidgets('skip and back complete the new installation introduction', (
     tester,
   ) async {
-    final store = FakePreferencesStore()..guides.clear();
-    await openApp(tester, store);
+    final store = FakePreferencesStore()..welcomeGuidePending = true;
+    await _open(tester, store);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(store.guides, {'guide_home'});
-    await tester.tap(find.byTooltip('Diğer seçenekler'));
+    expect(store.welcomeGuidePending, isFalse);
+    expect(find.byType(WelcomeGuide), findsNothing);
+    store.welcomeGuidePending = true;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _open(tester, store);
+    await tester.tap(find.text('Atla'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Kullanım rehberi'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Bir veya birden fazla sayfa fotoğrafı seçebilirsin.'),
-      findsOneWidget,
-    );
-    expect(store.guides, isEmpty);
-    expect(store.introCompleted, isTrue);
+    expect(store.welcomeGuidePending, isFalse);
   });
 
-  testWidgets('restarting while a draft is open waits for home controls', (
+  testWidgets('old empty installation can open and replay detailed guide', (
     tester,
   ) async {
     final store = FakePreferencesStore();
-    await openApp(tester, store);
-    await tester.tap(find.text('Metin yaz veya yapıştır'));
+    await _open(tester, store);
+    expect(find.byType(WelcomeGuide), findsNothing);
+    await _openGuide(tester);
+    expect(find.text('Görünüm'), findsOneWidget);
+    expect(find.text('Yedekleme ve geri yükleme'), findsOneWidget);
+    await tester.tap(find.text('Görsel ekleme'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Diğer seçenekler'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Kullanım rehberi'));
-    await tester.pumpAndSettle();
+    final firstStep = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          (widget.textSpan?.toPlainText().contains(
+                'Galeriden görsel seç, Fotoğraf çek veya Belge tara',
+              ) ??
+              false),
+    );
+    expect(firstStep, findsOneWidget);
+    final span = tester.widget<Text>(firstStep).textSpan! as TextSpan;
+    expect(span.toPlainText(), isNot(contains('*')));
     expect(
-      find.text(
-        'Ana ekran rehberi başlangıç seçenekleri görünür olduğunda başlayacak.',
+      span.children!.whereType<TextSpan>().any(
+        (part) =>
+            part.text == 'Galeriden görsel seç' &&
+            part.style?.fontWeight == FontWeight.bold,
       ),
-      findsOneWidget,
+      isTrue,
     );
-    await tester.ensureVisible(find.text('Kapat'));
-    await tester.tap(find.text('Kapat'));
-    await tester.pumpAndSettle();
     expect(
-      find.text('Bir veya birden fazla sayfa fotoğrafı seçebilirsin.'),
+      find.text('Not: Gerekirse taranan görseli yeniden kırpabilirsin.'),
       findsOneWidget,
     );
+    await tester.tap(find.text('Görsel ekleme'));
+    await tester.pumpAndSettle();
+    expect(firstStep, findsNothing);
+    await tester.tap(find.text('Kısa tanıtımı tekrar aç'));
+    await tester.pumpAndSettle();
+    expect(find.text('Adım 1 / 3'), findsOneWidget);
+    await tester.tap(find.text('Atla'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GuideScreen), findsOneWidget);
+    expect(store.welcomeGuidePending, isFalse);
   });
 
-  testWidgets('valid text guide waits for keyboard and keeps draft', (
+  testWidgets('guide does not interrupt active speech or alter draft', (
     tester,
   ) async {
-    final store = FakePreferencesStore()..guides.remove('guide_text');
-    await openApp(tester, store);
+    final speech = FakeSpeechService();
+    await _open(tester, FakePreferencesStore(), speech: speech);
     await tester.tap(find.text('Metin yaz veya yapıştır'));
-    await tester.pumpAndSettle();
-    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('import-text')),
-      'Bir taslak',
+      'Bir cümle.',
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsNothing,
-    );
-    final controller = tester
-        .widget<TextField>(find.byKey(const ValueKey('import-text')))
-        .controller!;
-    controller.selection = const TextSelection(baseOffset: 0, extentOffset: 3);
-    tester.view.viewInsets = FakeViewPadding.zero;
+    await tapReadingControl(tester, 'Sesli oku');
     await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsNothing,
-    );
-    controller.selection = const TextSelection.collapsed(offset: 3);
+    final stops = speech.stopCalls;
+    await _openGuide(tester);
+    expect(speech.isSpeaking, isTrue);
+    expect(speech.stopCalls, stops);
+    await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('İleri'));
-    await tester.pumpAndSettle();
-    expect(find.text('Metni dinleyebilirsin.'), findsOneWidget);
-    await tester.tap(find.text('İleri'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('İstersen daha sonra devam etmek için kaydedebilirsin.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Tamam'));
-    await tester.pumpAndSettle();
+    expect(speech.isSpeaking, isTrue);
     expect(
       tester
           .widget<TextField>(find.byKey(const ValueKey('import-text')))
           .controller!
           .text,
-      'Bir taslak',
+      'Bir cümle.',
     );
-    expect(store.guides, contains('guide_text'));
-    addTearDown(tester.view.resetViewInsets);
   });
 
-  testWidgets(
-    'missing target waits, route changes suspend and retain progress',
-    (tester) async {
-      final store = FakePreferencesStore()..guides.clear();
-      final manager = GuideManager(store);
-      await manager.load();
-      final first = GlobalKey();
-      final second = GlobalKey();
-      final navigator = GlobalKey<NavigatorState>();
-      var showSecond = false;
-      var firstTaps = 0;
-      late StateSetter update;
-      await tester.pumpWidget(
-        GuideScope(
-          manager: manager,
-          child: MaterialApp(
-            navigatorKey: navigator,
-            navigatorObservers: [manager.routes],
-            home: StatefulBuilder(
-              builder: (context, setState) {
-                update = setState;
-                return GuideHost(
-                  offers: [
-                    GuideOffer(
-                      group: GuideGroup.home,
-                      enabled: true,
-                      steps: [
-                        GuideStep(first, 'İlk hedef'),
-                        GuideStep(second, 'İkinci hedef'),
-                      ],
-                    ),
-                  ],
-                  child: Scaffold(
-                    body: Column(
-                      children: [
-                        ElevatedButton(
-                          key: first,
-                          onPressed: () => firstTaps++,
-                          child: const Text('Bir'),
-                        ),
-                        if (showSecond)
-                          ElevatedButton(
-                            key: second,
-                            onPressed: () {},
-                            child: const Text('İki'),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('İlk hedef'), findsOneWidget);
-      await tester.tap(find.text('İleri'));
-      await tester.pumpAndSettle();
-      expect(find.text('İkinci hedef'), findsNothing);
-      expect(store.guides, isNot(contains('guide_home')));
-      await tester.tap(find.text('Bir'));
-      expect(firstTaps, 1);
-      update(() => showSecond = true);
-      await tester.pumpAndSettle();
-      expect(find.text('İkinci hedef'), findsOneWidget);
-      navigator.currentState!.push(
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('Başka ekran')),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('İkinci hedef'), findsNothing);
-      navigator.currentState!.pop();
-      await tester.pumpAndSettle();
-      expect(find.text('İkinci hedef'), findsOneWidget);
-      await tester.tap(find.text('Atla'));
-      await tester.pumpAndSettle();
-      expect(store.guides, contains('guide_home'));
-      await tester.pumpWidget(const SizedBox.shrink());
-      manager.dispose();
-    },
-  );
-
-  testWidgets(
-    'bookmark and later available resume guide appear on their own screens',
-    (tester) async {
-      final store = _DocumentStore()
-        ..guides.remove('guide_resume')
-        ..guides.remove('guide_bookmark');
-      await openApp(tester, store);
-      await tester.tap(find.byTooltip('Kayıtlarım'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('document-1')));
-      await tester.pumpAndSettle();
-      expect(find.text('Son okuduğun konuma dönebilirsin.'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('page-10')));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'İşaretlediğin konumu saklamak için ayraç koyabilirsin. Okumaya devam etsen de ayraç yerinde kalır.',
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Tamam'));
-      await tester.pumpAndSettle();
-      expect(store.guides, contains('guide_bookmark'));
-      expect(find.byTooltip('Ayraç seçenekleri'), findsOneWidget);
-      expect(store.guides, isNot(contains('guide_resume')));
-      store.positions[1] = const ReadingPosition(
-        pageId: 10,
-        sentenceIndex: 0,
-        pageText: 'Bir cümle.',
-      );
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.text('Son okuduğun konuma dönebilirsin.'), findsOneWidget);
-      await tester.tap(find.text('Atla'));
-      await tester.pumpAndSettle();
-      expect(store.guides, contains('guide_resume'));
-    },
-  );
-
-  testWidgets('new reader sees ordered guides and can read from one tap', (
+  testWidgets('old automatic tips do not appear in text or saved reader', (
     tester,
   ) async {
-    final store = _DocumentStore()
-      ..guides.remove('guide_read_from')
-      ..guides.remove('guide_bookmark');
-    final speech = FakeSpeechService();
-    await openApp(tester, store, speech: speech);
-    await openReader(tester);
-    const description =
-        'Bir cümleye dokun, ardından ‘Buradan oku’yu seçerek o konumdan dinlemeye başla.';
-    expect(find.text('Buradan oku'), findsOneWidget);
-    expect(find.text(description), findsOneWidget);
-    final semantics = tester.ensureSemantics();
-    expect(
-      find.bySemanticsLabel('Adım 1/2. Buradan oku. $description'),
-      findsOneWidget,
+    final store = _DocumentStore();
+    await _open(tester, store);
+    await tester.tap(find.text('Metin yaz veya yapıştır'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('import-text')),
+      'Taslak.',
     );
-    semantics.dispose();
-    await tester.tapAt(characterPosition(tester));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('read-from-sentence')), findsNothing);
-    expect(speech.spoken, isEmpty);
-    await tester.tap(find.text('İleri'));
-    await tester.pumpAndSettle();
-    expect(store.guides, contains('guide_read_from'));
-    expect(find.text('Adım 2/2'), findsOneWidget);
     expect(
-      find.text(
-        'İşaretlediğin konumu saklamak için ayraç koyabilirsin. Okumaya devam etsen de ayraç yerinde kalır.',
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Tamam'));
-    await tester.pumpAndSettle();
-    expect(store.guides, contains('guide_bookmark'));
-    await tester.tapAt(characterPosition(tester));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('read-from-sentence')));
-    await tester.pumpAndSettle();
-    expect(speech.spoken, ['Bir cümle.']);
-    expect(store.positions[1]?.sentenceIndex, 0);
-  });
-
-  testWidgets('existing bookmark completion shows only the new step once', (
-    tester,
-  ) async {
-    final store = _DocumentStore()..guides.remove('guide_read_from');
-    await openApp(tester, store);
-    await openReader(tester);
-    expect(find.text('Buradan oku'), findsOneWidget);
-    expect(find.text('Adım 1/1'), findsOneWidget);
-    expect(find.text('İleri'), findsNothing);
-    await tester.tap(find.text('Tamam'));
-    await tester.pumpAndSettle();
-    expect(store.guides, containsAll(['guide_read_from', 'guide_bookmark']));
-    expect(
-      find.textContaining(
-        'İşaretlediğin konumu saklamak için ayraç koyabilirsin.',
-      ),
+      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
       findsNothing,
     );
-    await tester.pumpWidget(const SizedBox.shrink());
-    await openApp(tester, store);
-    await openReader(tester);
-    expect(find.text('Buradan oku'), findsNothing);
-  });
-
-  testWidgets('restarting guides includes the new reading step', (
-    tester,
-  ) async {
-    final store = _DocumentStore();
-    await openApp(tester, store);
-    await tester.tap(find.byTooltip('Diğer seçenekler'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Kullanım rehberi'));
-    await tester.pumpAndSettle();
-    expect(store.guides, isNot(contains('guide_read_from')));
-    await tester.tap(find.text('Atla'));
-    await tester.pumpAndSettle();
-    await openReader(tester);
-    expect(find.text('Buradan oku'), findsOneWidget);
-    expect(find.text('İleri'), findsOneWidget);
-  });
-
-  testWidgets('back skips new reading and bookmark guides without exiting', (
-    tester,
-  ) async {
-    final store = _DocumentStore()
-      ..guides.remove('guide_read_from')
-      ..guides.remove('guide_bookmark');
-    await openApp(tester, store);
-    await openReader(tester);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Ayraç seçenekleri'), findsOneWidget);
-    expect(
-      store.guides,
-      containsAll(['guide_resume', 'guide_read_from', 'guide_bookmark']),
-    );
-  });
-
-  testWidgets(
-    'blank page defers read-from guide without hiding bookmark guide',
-    (tester) async {
-      final store = _DocumentStore(text: '   ')
-        ..guides.remove('guide_read_from')
-        ..guides.remove('guide_bookmark');
-      await openApp(tester, store);
-      await openReader(tester);
-      expect(find.text('Buradan oku'), findsNothing);
-      expect(
-        find.textContaining(
-          'İşaretlediğin konumu saklamak için ayraç koyabilirsin.',
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Tamam'));
-      await tester.pumpAndSettle();
-      expect(store.guides, contains('guide_bookmark'));
-      expect(store.guides, isNot(contains('guide_read_from')));
-    },
-  );
-
-  testWidgets('reader text selection defers the new guide', (tester) async {
-    final store = _DocumentStore();
-    await openApp(tester, store);
-    await openReader(tester);
-    await tester.longPressAt(characterPosition(tester));
-    await tester.pumpAndSettle();
-    final field = tester.widget<TextField>(
-      find.byKey(const ValueKey('saved-reading-text')),
-    );
-    expect(field.controller!.selection.isCollapsed, isFalse);
-    final manager = tester.widget<GuideScope>(find.byType(GuideScope)).manager;
-    manager.restart();
-    expect(manager.begin(GuideGroup.home), isTrue);
-    manager.complete(GuideGroup.home);
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsNothing);
-    final editable = tester.state<EditableTextState>(
-      find.descendant(
-        of: find.byKey(const ValueKey('saved-reading-text')),
-        matching: find.byType(EditableText),
-      ),
-    );
-    editable.hideToolbar();
-    field.controller!.selection = const TextSelection.collapsed(offset: 0);
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsOneWidget);
-  });
-
-  testWidgets('reader guidance waits for listening to stop', (tester) async {
-    final store = _DocumentStore();
-    final speech = FakeSpeechService();
-    await openApp(tester, store, speech: speech);
-    await openReader(tester);
-    await tapReadingControl(tester, 'Sesli oku');
-    await tester.pumpAndSettle();
-    expect(speech.isSpeaking, isTrue);
-    final manager = tester.widget<GuideScope>(find.byType(GuideScope)).manager;
-    manager.restart();
-    expect(manager.begin(GuideGroup.home), isTrue);
-    manager.complete(GuideGroup.home);
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsNothing);
-    await tapReadingControl(tester, 'Durdur');
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsOneWidget);
-  });
-
-  testWidgets('reader guidance waits until editing ends', (tester) async {
-    final store = _DocumentStore();
-    await openApp(tester, store);
-    await openReader(tester);
-    await tester.tap(find.byTooltip('Düzenle'));
-    await tester.pumpAndSettle();
-    final manager = tester.widget<GuideScope>(find.byType(GuideScope)).manager;
-    manager.restart();
-    expect(manager.begin(GuideGroup.home), isTrue);
-    manager.complete(GuideGroup.home);
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsNothing);
-    await tester.ensureVisible(find.text('Düzenlemekten vazgeç'));
-    await tester.tap(find.text('Düzenlemekten vazgeç'));
-    await tester.pumpAndSettle();
-    expect(find.text('Buradan oku'), findsOneWidget);
-  });
-
-  testWidgets('new reader guide is usable with large text on a narrow screen', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(640, 1280);
-    tester.view.devicePixelRatio = 2;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final store = _DocumentStore()
-      ..guides.remove('guide_read_from')
-      ..guides.remove('guide_bookmark');
-    await openApp(tester, store);
-    await openReader(tester);
-    expect(find.text('Buradan oku'), findsOneWidget);
-    await tester.ensureVisible(find.text('İleri'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('İleri'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Tamam'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Tamam'));
-    await tester.pumpAndSettle();
-    expect(store.guides, containsAll(['guide_read_from', 'guide_bookmark']));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('back skips the recorded-document group without leaving reader', (
-    tester,
-  ) async {
-    final store = _DocumentStore()
-      ..guides.remove('guide_resume')
-      ..guides.remove('guide_bookmark');
-    await openApp(tester, store);
     await tester.tap(find.byTooltip('Kayıtlarım'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('document-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('page-10')));
     await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Ayraç seçenekleri'), findsOneWidget);
-    expect(store.guides, containsAll(['guide_resume', 'guide_bookmark']));
+    expect(find.text('Buradan oku'), findsNothing);
+    expect(find.textContaining('İşaretlediğin konumu saklamak'), findsNothing);
   });
 
-  testWidgets('OCR guide waits for recognition to finish', (tester) async {
-    final store = FakePreferencesStore()..guides.remove('guide_text');
-    final result = Completer<String>();
-    final image = MemoryImage(
-      base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      ),
-    );
-    await tester.pumpWidget(
-      ReadingAssistantApp(
-        store: store,
-        pickerService: FakeImagePickerService(
-          onPickMultiple: () async => [XFile('a')],
-        ),
-        textRecognitionService: FakeTextRecognitionService(
-          (_) => result.future,
-        ),
-        previewImageBuilder: (_) => image,
-        speechService: FakeSpeechService(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Galeriden görsel seç'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Metni çıkar'));
-    await tester.tap(find.text('Metni çıkar'));
-    await tester.pump();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsNothing,
-    );
-    result.complete('Tanınan metin.');
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('active listening postpones the text guide until stopped', (
-    tester,
-  ) async {
-    final store = FakePreferencesStore();
-    final speech = FakeSpeechService();
-    await tester.pumpWidget(
-      ReadingAssistantApp(
-        store: store,
-        pickerService: FakeImagePickerService(),
-        speechService: speech,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Metin yaz veya yapıştır'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('import-text')),
-      'Bir metin.',
-    );
-    await tester.pumpAndSettle();
-    await tapReadingControl(tester, 'Sesli oku');
-    await tester.pumpAndSettle();
-    expect(speech.isSpeaking, isTrue);
-    final manager = tester.widget<GuideScope>(find.byType(GuideScope)).manager;
-    manager.restart();
-    expect(manager.begin(GuideGroup.home), isTrue);
-    manager.complete(GuideGroup.home);
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsNothing,
-    );
-    await tapReadingControl(tester, 'Durdur');
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Metni kontrol edip gerektiğinde düzeltebilirsin.'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('background and dialog defer guidance until route is ready', (
-    tester,
-  ) async {
-    final store = FakePreferencesStore()..guides.clear();
-    final manager = GuideManager(store);
-    await manager.load();
-    final target = GlobalKey();
-    final nav = GlobalKey<NavigatorState>();
-    var enabled = false;
-    late StateSetter update;
-    await tester.pumpWidget(
-      GuideScope(
-        manager: manager,
-        child: MaterialApp(
-          navigatorKey: nav,
-          navigatorObservers: [manager.routes],
-          home: StatefulBuilder(
-            builder: (context, setState) {
-              update = setState;
-              return GuideHost(
-                offers: [
-                  GuideOffer(
-                    group: GuideGroup.home,
-                    enabled: enabled,
-                    steps: [GuideStep(target, 'Rehber')],
-                  ),
-                ],
-                child: Scaffold(
-                  body: ElevatedButton(
-                    key: target,
-                    onPressed: () {},
-                    child: const Text('Hedef'),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    showDialog<void>(
-      context: nav.currentContext!,
-      builder: (_) => const AlertDialog(content: Text('Açık diyalog')),
-    );
-    await tester.pumpAndSettle();
-    update(() => enabled = true);
-    await tester.pumpAndSettle();
-    expect(find.text('Rehber'), findsNothing);
-    nav.currentState!.pop();
-    await tester.pumpAndSettle();
-    expect(find.text('Rehber'), findsOneWidget);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pumpAndSettle();
-    expect(manager.active, isNull);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    expect(find.text('Rehber'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-    manager.dispose();
-  });
-  testWidgets('guide read and write failures leave app usable', (tester) async {
-    final failedRead = FakePreferencesStore()
-      ..guideReadError = StateError('read');
-    await openApp(tester, failedRead);
-    expect(
-      find.text('Kullanım rehberi yüklenemedi. Uygulamayı kullanabilirsin.'),
-      findsOneWidget,
-    );
-    expect(find.text('Galeriden görsel seç'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-    final failedWrite = FakePreferencesStore()
-      ..guides.clear()
-      ..guideWriteError = StateError('write');
-    await openApp(tester, failedWrite);
-    await tester.tap(find.text('Atla'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Kullanım rehberi kaydedilemedi. Daha sonra tekrar gösterilebilir.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Galeriden görsel seç'), findsOneWidget);
-  });
-
-  testWidgets('guide remains usable in landscape with large text', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(720, 480);
-    tester.view.devicePixelRatio = 2;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
+  testWidgets('large text keeps introduction and guide usable', (tester) async {
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.5;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final store = FakePreferencesStore()..guides.clear();
-    await openApp(tester, store);
-    for (var i = 0; i < 2; i++) {
-      await tester.ensureVisible(find.text('İleri'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('İleri'));
-      await tester.pumpAndSettle();
-    }
-    await tester.ensureVisible(find.text('Tamam'));
+    await _open(tester, FakePreferencesStore()..welcomeGuidePending = true);
+    await tester.ensureVisible(find.text('İleri'));
+    expect(find.text('İleri').hitTestable(), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(TextButton).first).height,
+      greaterThanOrEqualTo(48),
+    );
+    await tester.tap(find.text('İleri'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tamam'));
+    await tester.ensureVisible(find.text('İleri'));
+    await tester.tap(find.text('İleri'));
     await tester.pumpAndSettle();
-    expect(store.guides, contains('guide_home'));
+    await tester.ensureVisible(find.text('Başla'));
+    expect(find.text('Başla').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Başla'));
+    await tester.pumpAndSettle();
+    await _openGuide(tester);
+    await tester.tap(find.text('Görsel ekleme'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Yedekleme ve geri yükleme'),
+      240,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('Yedekleme ve geri yükleme'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yedekleme ve geri yükleme'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Geri yükleme mevcut kayıt ve ayarları'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('storage errors do not block access', (tester) async {
+    await _open(
+      tester,
+      FakePreferencesStore()..welcomeReadError = StateError('read'),
+    );
+    expect(find.text('Galeriden görsel seç'), findsOneWidget);
+    expect(find.textContaining('Tanıtım tercihi okunamadı'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _open(
+      tester,
+      FakePreferencesStore()
+        ..welcomeGuidePending = true
+        ..welcomeWriteError = StateError('write'),
+    );
+    await tester.tap(find.text('Atla'));
+    await tester.pumpAndSettle();
+    expect(find.text('Galeriden görsel seç'), findsOneWidget);
+    expect(
+      find.textContaining('Tanıtım tercihi kaydedilemedi'),
+      findsOneWidget,
+    );
   });
 }

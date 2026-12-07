@@ -171,16 +171,25 @@ void main() {
   });
 
   test(
-    'backup restore and guide reset preserve installation state separately',
+    'backup restore preserves guide and installation state separately',
     () async {
-      await source.completeGuides({'guide_home'});
       final backup = await populated();
       await target.completeIntro();
-      await target.completeGuides({'guide_text', 'guide_read_from'});
+      await target.completeWelcomeGuide();
+      await targetDb.insert('installation_settings', {
+        'key': 'guide_text',
+        'value': 1,
+      });
       await target.restoreBackup(backup);
-      expect(await target.completedGuides(), {'guide_text', 'guide_read_from'});
-      await target.resetGuides();
-      expect(await target.completedGuides(), isEmpty);
+      expect(await target.isWelcomeGuidePending(), isFalse);
+      expect(
+        await targetDb.query(
+          'installation_settings',
+          where: 'key = ?',
+          whereArgs: ['guide_text'],
+        ),
+        hasLength(1),
+      );
       expect(await target.hasCompletedIntro(), isTrue);
       expect(backup.tables.containsKey('installation_settings'), isFalse);
     },

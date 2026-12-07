@@ -6,7 +6,7 @@ import 'features/image_import/presentation/image_import_screen.dart';
 import 'features/image_import/services/image_picker_service.dart';
 import 'features/image_import/services/image_rotation_service.dart';
 import 'features/image_import/services/text_recognition_service.dart';
-import 'features/guide/guide_manager.dart';
+import 'features/guide/guide_screen.dart';
 import 'features/library/data/document_store.dart';
 import 'features/library/presentation/backup_screen.dart';
 import 'features/listening/services/speech_service.dart';
@@ -45,7 +45,6 @@ class ReadingAssistantApp extends StatefulWidget {
 class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
   late DocumentStore _store;
   late ReadingPreferences _preferences;
-  late GuideManager _guides;
   bool _ownsPreferences = false;
   late bool _ready;
   late ThemeMode _themeMode;
@@ -53,10 +52,10 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   bool _startupReady = false;
   bool _showIntro = false;
+  bool _showWelcomeGuide = false;
   bool _frameDeferred = false;
   int _startupGeneration = 0;
   String? _startupError;
-  int _guideErrorSeen = 0;
 
   @override
   void initState() {
@@ -83,25 +82,21 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
     _themeMode = _preferences.themeMode;
     _palette = _preferences.themePalette;
     _preferences.addListener(_onPreferencesChanged);
-    _guides = GuideManager(_store)..addListener(_onGuideChanged);
-    _guideErrorSeen = 0;
     _startupReady = false;
     _showIntro = false;
+    _showWelcomeGuide = false;
     _startupError = null;
-    unawaited(
-      _loadStartup(++_startupGeneration, _preferences, _store, _guides),
-    );
+    unawaited(_loadStartup(++_startupGeneration, _preferences, _store));
   }
 
   Future<void> _loadStartup(
     int generation,
     ReadingPreferences preferences,
     DocumentStore store,
-    GuideManager guides,
   ) async {
     final preferencesLoad = preferences.load();
-    final guidesLoad = guides.load();
     bool completed;
+    bool welcomePending;
     try {
       completed = await store.hasCompletedIntro();
     } catch (error, stack) {
@@ -111,11 +106,21 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
         _startupError = 'Açılış tercihi okunamadı. Uygulamayı kullanabilirsin.';
       }
     }
+    try {
+      welcomePending = await store.isWelcomeGuidePending();
+    } catch (error, stack) {
+      debugPrint('Tanıtım tercihi okunamadı: $error\n$stack');
+      welcomePending = false;
+      if (mounted && generation == _startupGeneration) {
+        _startupError =
+            'Tanıtım tercihi okunamadı. Uygulamayı kullanabilirsin.';
+      }
+    }
     await preferencesLoad;
-    await guidesLoad;
     if (!mounted || generation != _startupGeneration) return;
     setState(() {
       _showIntro = !completed;
+      _showWelcomeGuide = welcomePending;
       _startupReady = true;
     });
     if (_showIntro &&
@@ -129,7 +134,6 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
     _releaseFirstFrame();
     if (!_showIntro) {
       _showStartupError();
-      _onGuideChanged();
     }
   }
 
@@ -155,27 +159,28 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
     final store = _store;
     final generation = _startupGeneration;
     setState(() => _showIntro = false);
-    _onGuideChanged();
+    _showStartupError();
     unawaited(_saveIntro(store, generation));
   }
 
-  void _onGuideChanged() {
-    if (!mounted ||
-        !_startupReady ||
-        _showIntro ||
-        _guideErrorSeen == _guides.errorRevision) {
-      return;
+  void _completeWelcomeGuide() {
+    if (!_showWelcomeGuide) return;
+    final store = _store;
+    final generation = _startupGeneration;
+    setState(() => _showWelcomeGuide = false);
+    unawaited(_saveWelcomeGuide(store, generation));
+  }
+
+  Future<void> _saveWelcomeGuide(DocumentStore store, int generation) async {
+    try {
+      await store.completeWelcomeGuide();
+    } catch (error, stack) {
+      debugPrint('Tanıtım tercihi kaydedilemedi: $error\n$stack');
+      if (!mounted || generation != _startupGeneration) return;
+      _startupError =
+          'Tanıtım tercihi kaydedilemedi. Tanıtım yeniden gösterilebilir.';
+      _showStartupError();
     }
-    _guideErrorSeen = _guides.errorRevision;
-    final message = _guides.error;
-    if (message == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _messengerKey.currentState?.showSnackBar(
-          SnackBar(content: Text(message)),
-        );
-      }
-    });
   }
 
   Future<void> _saveIntro(DocumentStore store, int generation) async {
@@ -210,11 +215,8 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
         oldWidget.readingPreferences != widget.readingPreferences) {
       final oldPreferences = _preferences;
       final owned = _ownsPreferences;
-      final oldGuides = _guides;
       oldPreferences.removeListener(_onPreferencesChanged);
-      oldGuides.removeListener(_onGuideChanged);
       _configure();
-      oldGuides.dispose();
       if (owned && !identical(oldPreferences, _preferences)) {
         oldPreferences.dispose();
       }
@@ -226,8 +228,6 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
     _startupGeneration++;
     _releaseFirstFrame();
     _preferences.removeListener(_onPreferencesChanged);
-    _guides.removeListener(_onGuideChanged);
-    _guides.dispose();
     if (_ownsPreferences) _preferences.dispose();
     super.dispose();
   }
@@ -236,31 +236,29 @@ class _ReadingAssistantAppState extends State<ReadingAssistantApp> {
   Widget build(BuildContext context) {
     return ReadingPreferencesScope(
       preferences: _preferences,
-      child: GuideScope(
-        manager: _guides,
-        child: MaterialApp(
-          key: ObjectKey(_preferences),
-          title: 'Okuma Asistanı',
-          debugShowCheckedModeBanner: false,
-          scaffoldMessengerKey: _messengerKey,
-          navigatorObservers: [_guides.routes],
-          theme: appTheme(_palette, Brightness.light),
-          darkTheme: appTheme(_palette, Brightness.dark),
-          themeMode: _themeMode,
-          home: !_startupReady
-              ? const Scaffold(backgroundColor: startupBackground)
-              : _showIntro
-              ? IntroScreen(onComplete: _completeIntro)
-              : ImageImportScreen(
-                  pickerService: widget.pickerService,
-                  textRecognitionService: widget.textRecognitionService,
-                  rotationService: widget.rotationService,
-                  previewImageBuilder: widget.previewImageBuilder,
-                  speechService: widget.speechService,
-                  store: _store,
-                  backupFileService: widget.backupFileService,
-                ),
-        ),
+      child: MaterialApp(
+        key: ObjectKey(_preferences),
+        title: 'Okuma Asistanı',
+        debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: _messengerKey,
+        theme: appTheme(_palette, Brightness.light),
+        darkTheme: appTheme(_palette, Brightness.dark),
+        themeMode: _themeMode,
+        home: !_startupReady
+            ? const Scaffold(backgroundColor: startupBackground)
+            : _showIntro
+            ? IntroScreen(onComplete: _completeIntro)
+            : _showWelcomeGuide
+            ? WelcomeGuide(onComplete: _completeWelcomeGuide)
+            : ImageImportScreen(
+                pickerService: widget.pickerService,
+                textRecognitionService: widget.textRecognitionService,
+                rotationService: widget.rotationService,
+                previewImageBuilder: widget.previewImageBuilder,
+                speechService: widget.speechService,
+                store: _store,
+                backupFileService: widget.backupFileService,
+              ),
       ),
     );
   }

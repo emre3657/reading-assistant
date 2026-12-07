@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/theme_settings_dialog.dart';
-import '../../guide/guide_host.dart';
-import '../../guide/guide_manager.dart';
+import '../../guide/guide_screen.dart';
 
 import 'package:image_picker/image_picker.dart';
 
@@ -121,12 +120,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   final _followTextKey = GlobalKey();
   final _contentScrollController = ScrollController();
   final _textFocus = FocusNode();
-  final _guideGallery = GlobalKey();
-  final _guideCamera = GlobalKey();
-  final _guideManual = GlobalKey();
-  final _guideText = GlobalKey();
-  final _guideListen = GlobalKey();
-  final _guideSave = GlobalKey();
 
   int _lastRecognitionId = 0;
   int _scrollToken = 0;
@@ -1306,67 +1299,13 @@ class _ImageImportScreenState extends State<ImageImportScreen>
           if (widget.returnText || widget.batchController != null) {
             return screen;
           }
-          final available =
-              !_controller.isBusy &&
-              !_pickerActive &&
-              !_pageLocked &&
-              !_saveDialogOpen &&
-              !_pickingBatch &&
-              !_listening.isActive &&
-              (!_controller.textController.selection.isValid ||
-                  _controller.textController.selection.isCollapsed) &&
-              (_preferences?.ready ?? false);
-          final guided = GuideHost(
-            offers: [
-              GuideOffer(
-                group: GuideGroup.home,
-                enabled:
-                    available &&
-                    _controller.selection == null &&
-                    !_manualEntry &&
-                    !_controller.hasRecognizedText,
-                steps: [
-                  GuideStep(
-                    _guideGallery,
-                    'Bir veya birden fazla sayfa fotoğrafı seçebilirsin.',
-                  ),
-                  GuideStep(
-                    _guideCamera,
-                    'Sayfanın fotoğrafını çekerek başlayabilirsin.',
-                  ),
-                  GuideStep(
-                    _guideManual,
-                    'Metni kendin yazabilir veya yapıştırabilirsin.',
-                  ),
-                ],
-              ),
-              GuideOffer(
-                group: GuideGroup.text,
-                enabled:
-                    available &&
-                    _controller.textController.text.trim().isNotEmpty,
-                steps: [
-                  GuideStep(
-                    _guideText,
-                    'Metni kontrol edip gerektiğinde düzeltebilirsin.',
-                  ),
-                  GuideStep(_guideListen, 'Metni dinleyebilirsin.'),
-                  GuideStep(
-                    _guideSave,
-                    'İstersen daha sonra devam etmek için kaydedebilirsin.',
-                  ),
-                ],
-              ),
-            ],
-            child: screen,
-          );
-          if (!_creating) return guided;
+          if (!_creating) return screen;
           return PopScope(
             canPop: _allowPagePop,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) unawaited(_requestPageExit());
             },
-            child: guided,
+            child: screen,
           );
         }
         return PopScope(
@@ -1398,7 +1337,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
           child: ListeningSurface(
             child: CompactListeningControls(
               key: const ValueKey('listening-panel'),
-              startButtonKey: _guideListen,
               listening: _listening,
               canStart:
                   !_listening.isActive &&
@@ -1549,7 +1487,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
             )
           else
             IconButton(
-              key: _guideSave,
               tooltip: 'Metni kaydet',
               icon: const Icon(Icons.save_outlined),
               onPressed:
@@ -1591,18 +1528,13 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                 } else if (value == 'backup') {
                   unawaited(_openBackup());
                 } else if (value == 'guide') {
-                  GuideScope.maybeOf(context)?.restart();
-                  if (_controller.selection != null ||
-                      _manualEntry ||
-                      _controller.hasRecognizedText) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Ana ekran rehberi başlangıç seçenekleri görünür olduğunda başlayacak.',
-                        ),
+                  unawaited(
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const GuideScreen(),
                       ),
-                    );
-                  }
+                    ),
+                  );
                 }
               },
               itemBuilder: (_) => [
@@ -1821,24 +1753,21 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           ],
                         ],
                       ] else
-                        KeyedSubtree(
-                          key: _guideGallery,
-                          child: FilledButton.icon(
-                            key: const ValueKey('pick-multiple'),
-                            onPressed: listeningTransitioning
-                                ? null
-                                : () => _afterListeningConfirmation(
-                                    title: 'Görsel seçilsin mi?',
-                                    content: 'Görsel seçmek için sesli okuma durdurulacak.',
-                                    action:
-                                        (widget.returnText ||
-                                            widget.batchController != null
-                                        ? () => _selectImage()
-                                        : _selectMultipleImages),
-                                  ),
-                            icon: const Icon(Icons.photo_library),
-                            label: const Text('Galeriden görsel seç'),
-                          ),
+                        FilledButton.icon(
+                          key: const ValueKey('pick-multiple'),
+                          onPressed: listeningTransitioning
+                              ? null
+                              : () => _afterListeningConfirmation(
+                                  title: 'Görsel seçilsin mi?',
+                                  content: 'Görsel seçmek için sesli okuma durdurulacak.',
+                                  action:
+                                      (widget.returnText ||
+                                          widget.batchController != null
+                                      ? () => _selectImage()
+                                      : _selectMultipleImages),
+                                ),
+                          icon: const Icon(Icons.photo_library),
+                          label: const Text('Galeriden görsel seç'),
                         ),
                       if (widget.batchController == null) ...[
                         if (hasImage &&
@@ -1864,7 +1793,6 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                         ],
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
-                          key: _guideCamera,
                           onPressed: listeningTransitioning
                               ? null
                               : () => _afterListeningConfirmation(
@@ -1911,19 +1839,16 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                         !controller.hasRecognizedText &&
                         !_manualEntry) ...[
                       const SizedBox(height: 8),
-                      KeyedSubtree(
-                        key: _guideManual,
-                        child: OutlinedButton.icon(
-                          key: const ValueKey('create-text'),
-                          onPressed: controller.isBusy || listeningActive
-                              ? null
-                              : () {
-                                  setState(() => _manualEntry = true);
-                                  _scheduleScrollToText();
-                                },
-                          icon: const Icon(Icons.edit_note),
-                          label: const Text('Metin yaz veya yapıştır'),
-                        ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('create-text'),
+                        onPressed: controller.isBusy || listeningActive
+                            ? null
+                            : () {
+                                setState(() => _manualEntry = true);
+                                _scheduleScrollToText();
+                              },
+                        icon: const Icon(Icons.edit_note),
+                        label: const Text('Metin yaz veya yapıştır'),
                       ),
                     ],
                     if (hasImage) ...[
@@ -2028,43 +1953,38 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                                 ? _editText
                                 : null,
                             child: KeyedSubtree(
-                              key: _guideText,
-                              child: KeyedSubtree(
-                                key: _followTextKey,
-                                child: TextField(
-                                  key: ValueKey(
-                                    _addingPage
-                                        ? 'new-page-text'
-                                        : 'import-text',
-                                  ),
-                                  controller: controller.textController,
-                                  focusNode: _textFocus,
-                                  style: readingInputTextStyle(
-                                    context,
-                                    _preferences!.textSize,
-                                    _preferences!.lineSpacing,
-                                  ),
-                                  textAlign:
-                                      _preferences!.textAlignment.textAlign,
-                                  readOnly:
-                                      controller.isRecognizing ||
-                                      listeningActive ||
-                                      _pageLocked,
-                                  canRequestFocus: !listeningActive,
-                                  enableInteractiveSelection: !listeningActive,
-                                  // While locked, the parent handles taps.
-                                  ignorePointers: listeningActive,
-                                  minLines: 6,
-                                  maxLines: null,
-                                  keyboardType: TextInputType.multiline,
-                                  textInputAction: TextInputAction.newline,
-                                  decoration: InputDecoration(
-                                    hintText: controller.hasRecognizedText
-                                        ? null
-                                        : 'Metnini yaz veya buraya yapıştır.',
-                                    alignLabelWithHint: true,
-                                    border: const OutlineInputBorder(),
-                                  ),
+                              key: _followTextKey,
+                              child: TextField(
+                                key: ValueKey(
+                                  _addingPage ? 'new-page-text' : 'import-text',
+                                ),
+                                controller: controller.textController,
+                                focusNode: _textFocus,
+                                style: readingInputTextStyle(
+                                  context,
+                                  _preferences!.textSize,
+                                  _preferences!.lineSpacing,
+                                ),
+                                textAlign:
+                                    _preferences!.textAlignment.textAlign,
+                                readOnly:
+                                    controller.isRecognizing ||
+                                    listeningActive ||
+                                    _pageLocked,
+                                canRequestFocus: !listeningActive,
+                                enableInteractiveSelection: !listeningActive,
+                                // While locked, the parent handles taps.
+                                ignorePointers: listeningActive,
+                                minLines: 6,
+                                maxLines: null,
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
+                                decoration: InputDecoration(
+                                  hintText: controller.hasRecognizedText
+                                      ? null
+                                      : 'Metnini yaz veya buraya yapıştır.',
+                                  alignLabelWithHint: true,
+                                  border: const OutlineInputBorder(),
                                 ),
                               ),
                             ),

@@ -232,6 +232,10 @@ Future<void> createDocumentSchema(Database database, int version) async {
   await database.execute(createBookmarksSql);
   await database.execute(resetBookmarkOnEditSql);
   await database.execute(createInstallationSettingsSql);
+  await database.insert('installation_settings', {
+    'key': 'welcome_guide_pending',
+    'value': 1,
+  });
 }
 
 const addFollowSentenceSql =

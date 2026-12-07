@@ -253,47 +253,24 @@ class DocumentStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<Set<String>> completedGuides() async {
+  Future<bool> isWelcomeGuidePending() async {
     final database = await _database;
     final rows = await database.query(
       'installation_settings',
-      columns: ['key'],
-      where: 'key IN (?, ?, ?, ?, ?) AND value = 1',
-      whereArgs: [
-        'guide_home',
-        'guide_text',
-        'guide_resume',
-        'guide_read_from',
-        'guide_bookmark',
-      ],
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: ['welcome_guide_pending'],
     );
-    return rows.map((row) => row['key'] as String).toSet();
+    return rows.isNotEmpty && rows.single['value'] == 1;
   }
 
-  Future<void> completeGuides(Set<String> keys) async {
+  Future<void> completeWelcomeGuide() async {
     final database = await _database;
-    await database.transaction((txn) async {
-      for (final key in keys) {
-        await txn.insert('installation_settings', {
-          'key': key,
-          'value': 1,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-    });
-  }
-
-  Future<void> resetGuides() async {
-    final database = await _database;
-    await database.delete(
+    await database.update(
       'installation_settings',
-      where: 'key IN (?, ?, ?, ?, ?)',
-      whereArgs: [
-        'guide_home',
-        'guide_text',
-        'guide_resume',
-        'guide_read_from',
-        'guide_bookmark',
-      ],
+      {'value': 0},
+      where: 'key = ?',
+      whereArgs: ['welcome_guide_pending'],
     );
   }
 
