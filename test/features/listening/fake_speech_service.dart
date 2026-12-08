@@ -22,17 +22,27 @@ class FakeSpeechService implements SpeechService {
   int prepareCalls = 0;
   int stopCalls = 0;
   bool disposed = false;
+  List<SpeechVoice> voices = [];
+  Object? voicesError;
+  final List<String?> preparedVoices = [];
   Completer<SpeechOutcome>? _current;
   final List<SpeechProgress?> progressCallbacks = [];
 
   bool get isSpeaking => _current != null;
 
   @override
-  Future<SpeechSetup> prepare() async {
+  Future<SpeechSetup> prepare({String? voiceKey}) async {
     prepareCalls++;
+    preparedVoices.add(voiceKey);
     await prepareGate?.future;
     if (prepareError != null) throw prepareError!;
     return setup;
+  }
+
+  @override
+  Future<List<SpeechVoice>> listTurkishVoices() async {
+    if (voicesError != null) throw voicesError!;
+    return voices;
   }
 
   /// Every multiplier passed to [setSpeechRate], in order.

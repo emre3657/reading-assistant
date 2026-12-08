@@ -18,6 +18,16 @@ class FakePreferencesStore extends DocumentStore {
   Completer<void>? loadGate;
   Completer<void>? saveGate;
   int saveCalls = 0;
+  String? deviceVoice;
+
+  @override
+  Future<String?> loadDeviceVoice() async => deviceVoice;
+
+  @override
+  Future<void> saveDeviceVoice(String? voiceKey) async {
+    if (saveError != null) throw saveError!;
+    deviceVoice = voiceKey;
+  }
 
   @override
   Future<bool> isWelcomeGuidePending() async {

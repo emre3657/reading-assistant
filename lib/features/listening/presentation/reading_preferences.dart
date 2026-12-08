@@ -116,6 +116,7 @@ class ReadingPreferences extends ChangeNotifier {
   Future<void> _writeTail = Future.value();
   bool _ready = false;
   ReadingSpeed _speed = ReadingSpeed.normal;
+  String? _deviceVoice;
   bool _autoNextPage = false;
   bool _followSentence = false;
   ReadingTextSize _textSize = ReadingTextSize.normal;
@@ -136,6 +137,7 @@ class ReadingPreferences extends ChangeNotifier {
 
   bool get ready => _ready;
   ReadingSpeed get speed => _speed;
+  String? get deviceVoice => _deviceVoice;
   bool get autoNextPage => _autoNextPage;
   bool get followSentence => _followSentence;
   ReadingTextSize get textSize => _textSize;
@@ -163,10 +165,16 @@ class ReadingPreferences extends ChangeNotifier {
           'Okuma tercihleri yüklenemedi. Varsayılanlar kullanılıyor.';
       _errorRevision++;
       if (_disposed) debugPrint(_errorMessage);
-    } finally {
-      _ready = true;
-      if (!_disposed) notifyListeners();
     }
+    try {
+      _deviceVoice = await _store.loadDeviceVoice();
+    } catch (_) {
+      _errorMessage = 'Ses tercihi yüklenemedi. Varsayılan ses kullanılacak.';
+      _errorRevision++;
+      if (_disposed) debugPrint(_errorMessage);
+    }
+    _ready = true;
+    if (!_disposed) notifyListeners();
   }
 
   void _applyRow(Map<String, Object?>? row) {
@@ -238,6 +246,29 @@ class ReadingPreferences extends ChangeNotifier {
     _speed = speed;
     notifyListeners();
     _save();
+  }
+
+  void setDeviceVoice(String? value) {
+    if (!_ready || _deviceVoice == value) return;
+    _deviceVoice = value;
+    notifyListeners();
+    _writeTail = _writeTail.then((_) async {
+      try {
+        await _store.saveDeviceVoice(value);
+        _saveFailureReported = false;
+      } catch (_) {
+        if (_disposed) {
+          debugPrint('Ses tercihi kalıcı kaydedilemedi.');
+          return;
+        }
+        if (!_saveFailureReported) {
+          _saveFailureReported = true;
+          _errorMessage = 'Ses tercihi kalıcı kaydedilemedi.';
+          _errorRevision++;
+          notifyListeners();
+        }
+      }
+    });
   }
 
   void setAutoNextPage(bool value) {

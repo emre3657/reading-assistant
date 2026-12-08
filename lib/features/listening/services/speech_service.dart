@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -12,12 +13,45 @@ enum SpeechAvailability {
 }
 
 class SpeechSetup {
-  const SpeechSetup(this.availability, {this.maxInputLength});
+  const SpeechSetup(
+    this.availability, {
+    this.maxInputLength,
+    this.voiceUnavailable = false,
+    this.voiceCheckFailed = false,
+  });
 
   final SpeechAvailability availability;
 
   /// Longest text the platform accepts in one call, when it reports one.
   final int? maxInputLength;
+  final bool voiceUnavailable;
+  final bool voiceCheckFailed;
+}
+
+class SpeechVoice {
+  const SpeechVoice({
+    required this.name,
+    required this.locale,
+    required this.platform,
+    required this.engine,
+    this.identifier,
+    this.quality,
+  });
+
+  final String name;
+  final String locale;
+  final String platform;
+  final String engine;
+  final String? identifier;
+  final String? quality;
+
+  String get key => jsonEncode([platform, engine, identifier ?? name, locale]);
+
+  Map<String, String> get platformVoice => {
+    'name': name,
+    'locale': locale,
+    'identifier': ?identifier,
+  };
 }
 
 enum SpeechOutcome {
@@ -69,7 +103,52 @@ class SpeechService {
 
   /// Selects a Turkish voice and checks what the platform can tell about its
   /// offline availability. Throws when the platform call itself fails.
-  Future<SpeechSetup> prepare() async {
+  Future<SpeechSetup> prepare({String? voiceKey}) async {
+    final setup = await _prepareDefault();
+    if (setup.availability != SpeechAvailability.ready || voiceKey == null) {
+      return setup;
+    }
+    final List<SpeechVoice> voices;
+    try {
+      voices = await listTurkishVoices();
+    } catch (error) {
+      debugPrint('Türkçe sesler doğrulanamadı: $error');
+      return SpeechSetup(
+        setup.availability,
+        maxInputLength: setup.maxInputLength,
+        voiceCheckFailed: true,
+      );
+    }
+    final voice = voices.where((item) => item.key == voiceKey).firstOrNull;
+    if (voice == null) {
+      return SpeechSetup(
+        setup.availability,
+        maxInputLength: setup.maxInputLength,
+        voiceUnavailable: true,
+      );
+    }
+    final bool selected;
+    try {
+      selected = await _tts.setVoice(voice.platformVoice) == 1;
+    } catch (error) {
+      debugPrint('Seçilen ses uygulanamadı: $error');
+      final fallback = await _prepareDefault();
+      return SpeechSetup(
+        fallback.availability,
+        maxInputLength: fallback.maxInputLength,
+        voiceCheckFailed: true,
+      );
+    }
+    if (selected) return setup;
+    final fallback = await _prepareDefault();
+    return SpeechSetup(
+      fallback.availability,
+      maxInputLength: fallback.maxInputLength,
+      voiceUnavailable: true,
+    );
+  }
+
+  Future<SpeechSetup> _prepareDefault() async {
     await _tts.awaitSpeakCompletion(true);
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
@@ -95,6 +174,58 @@ class SpeechService {
       default:
         return const SpeechSetup(SpeechAvailability.noOfflineTurkishVoice);
     }
+  }
+
+  Future<List<SpeechVoice>> listTurkishVoices() async {
+    final platform = defaultTargetPlatform;
+    if (platform != TargetPlatform.android && platform != TargetPlatform.iOS) {
+      return const [];
+    }
+    final String engine;
+    if (platform == TargetPlatform.android) {
+      final value = await _tts.getDefaultEngine;
+      if (value is! String || value.isEmpty) {
+        throw StateError('TTS engine unavailable');
+      }
+      engine = value;
+    } else {
+      engine = 'ios';
+    }
+    final raw = await _tts.getVoices;
+    if (raw is! List) throw StateError('Voice list unavailable');
+    final result = <SpeechVoice>[];
+    final keys = <String>{};
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final name = entry['name'];
+      final locale = entry['locale'];
+      if (name is! String || name.isEmpty || locale is! String) continue;
+      final normalized = locale.replaceAll('_', '-').toLowerCase();
+      if (normalized != 'tr' && !normalized.startsWith('tr-')) continue;
+      if (platform == TargetPlatform.android &&
+          (entry['network_required']?.toString() != '0' ||
+              (entry['features']?.toString() ?? '')
+                  .split('\t')
+                  .contains('notInstalled'))) {
+        continue;
+      }
+      final identifier = entry['identifier'];
+      if (platform == TargetPlatform.iOS &&
+          (identifier is! String || identifier.isEmpty)) {
+        continue;
+      }
+      final voice = SpeechVoice(
+        name: name,
+        locale: locale,
+        platform: platform.name,
+        engine: engine,
+        identifier: identifier is String ? identifier : null,
+        quality: entry['quality'] is String ? entry['quality'] as String : null,
+      );
+      if (keys.add(voice.key)) result.add(voice);
+    }
+    result.sort((a, b) => a.key.compareTo(b.key));
+    return result;
   }
 
   /// Sets the speech rate for the following [speak] calls. [multiplier] is

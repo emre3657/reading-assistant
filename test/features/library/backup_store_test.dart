@@ -126,6 +126,29 @@ void main() {
     expect((await target.loadReadingPreferences())?['theme_palette'], 'blue');
   });
 
+  test('device voice stays local when backup is restored', () async {
+    await source.saveDeviceVoice('source voice');
+    await target.saveDeviceVoice('target voice');
+    final backup = await populated();
+    expect(backup.tables.containsKey('device_voice_preference'), isFalse);
+    await target.restoreBackup(BackupData.decode(backup.encode()));
+    expect(await target.loadDeviceVoice(), 'target voice');
+  });
+
+  test(
+    'upgrade from version 16 adds device voice without replacing data',
+    () async {
+      await populated();
+      await sourceDb.execute('DROP TABLE device_voice_preference');
+      await upgradeDocumentSchema(sourceDb, 16, documentDatabaseVersion);
+      expect(await source.loadDeviceVoice(), isNull);
+      await source.saveDeviceVoice('voice');
+      expect(await source.loadDeviceVoice(), 'voice');
+      expect((await source.backupSnapshot()).documentCount, 1);
+      expect((await source.loadReadingPreferences())?['speed'], 'fast');
+    },
+  );
+
   test('new and legacy speed names survive backup and restore', () async {
     await populated();
     for (final speed in ReadingSpeed.values) {

@@ -10,6 +10,7 @@ import 'package:reading_assistant/features/image_import/presentation/image_impor
 import 'package:reading_assistant/features/image_import/presentation/image_import_controller.dart';
 import 'package:reading_assistant/features/library/data/document_page.dart';
 import 'package:reading_assistant/features/library/data/document_store.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 import 'package:reading_assistant/features/listening/presentation/listening_controller.dart';
@@ -27,6 +28,9 @@ class _PageStore extends DocumentStore with FakeReadingPositions {
     DocumentPage(id: 1, documentId: documentId, position: 0, text: 'Bir.'),
     DocumentPage(id: 2, documentId: documentId, position: 3, text: 'İki.'),
   ];
+
+  @override
+  Future<List<HeaderDecision>> headerDecisions(int documentId) async => [];
 }
 
 class _MultilineStore extends DocumentStore with FakeReadingPositions {

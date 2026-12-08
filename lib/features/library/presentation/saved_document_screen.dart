@@ -302,6 +302,16 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     _listening = ListeningController(
       speechService: speechService,
       onSentenceStarted: _saveListeningPosition,
+      selectedVoice: () => _preferences?.deviceVoice,
+      onVoiceProblem: (key, unavailable) {
+        if (!mounted || _preferences?.deviceVoice != key) return;
+        if (unavailable) _preferences!.setDeviceVoice(null);
+        _showMessage(
+          unavailable
+              ? 'Seçilen ses bulunamadı. Sistem varsayılanı kullanılacak.'
+              : 'Seçilen ses doğrulanamadı. Bu okumada sistem varsayılanı kullanılacak.',
+        );
+      },
     );
     _readController.attachListening(_listening);
     _readController.addListener(_onReaderSelectionChanged);
@@ -401,6 +411,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     await showReadingSettings(
       context,
       preferences: _preferences!,
+      listening: _listening,
       pageChanges: _pageList,
       showAutoNextPage: () => _hasPageNavigation && _pages!.length > 1,
       appearanceOnly: _editing,

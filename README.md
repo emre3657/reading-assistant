@@ -40,6 +40,7 @@ Metinler cihazın TTS motoruyla Türkçe seslendirilir.
 - Kayıtlı sayfada bir cümleye dokunup “Buradan oku” ile okumaya o cümleden başlama.
 - İsteğe bağlı olarak okunan cümleyi otomatik takip etme; elle kaydırınca takip duraklatılır.
 - 0.75×, 0.8×, 0.9×, 1×, 1.25× ve 1.5× hız seçenekleri.
+- “Görünüm ve sesli okuma” içinden cihazdaki Türkçe sesler seçilip örnekleri dinlenebilir. Örnek dinlemek için aktif veya duraklatılmış okuma durdurulmalıdır; ses değişikliği sonraki okumada uygulanır.
 - İlk ekran, sayfa ekleme ve kayıtlı sayfa okuma/düzenleme metinleri için yazı boyutu, hizalama ve satır aralığı seçenekleri.
 - Metin ekranlarında altta kompakt dinleme kontrolleri bulunur; durdurma ve başa dönme “Diğer seçenekler” menüsündedir. Ana ekranda hız ve görünüm ayarları, üstteki “Diğer seçenekler” menüsündeki “Görünüm ve sesli okuma” üzerinden açılır.
 
@@ -87,6 +88,7 @@ Sayfa ekleme ve metin düzenleme ekranlarından kaydedilmemiş metinle çıkarke
 - Hesap, backend, bulut OCR/TTS servisi veya API anahtarı kullanılmaz.
 - Metinler yerel SQLite veritabanında tutulur. İçerik bilgileri `documents`, sayfalar `pages`, mevcut OCR satır geometrisi `page_ocr_layout`, içerik bazlı üst satır, sayfa numarası ve dipnot kararları `document_header_decisions` tablosundadır.
 - Okuma hızı, yazı boyutu, metin hizalaması, satır aralığı, cümle takibi ve otomatik sonraki sayfa tercihleri uygulama genelinde cihazda saklanır.
+- Ses tercihi cihaza özgüdür ve uygulama yedeğine dahil edilmez. Ses artık bulunamazsa varsayılan kullanılır.
 - Fotoğraflar kayıtlı içeriğin parçası olarak saklanmaz; kullanıcının galerisindeki orijinaller silinmez.
 - Taramalar işlem sırasında uygulamaya özel geçici alanda tutulur. Paket çıktıları kopyalama sonrasında temizlenmeye çalışılır; uygulamanın kopyaları taslakta veya OCR işleminde kullanıldıkları sürece korunur. Temizleme başarısız olursa veya işlem sırasında uygulama sonlandırılırsa geçici dosyalar kalabilir. Android paketinin yedekleme kuralları uygulamaya özel harici `Pictures` dizinini sistem bulut yedeği ve cihaz aktarımından çıkarır; mevcut Android otomatik yedekleme varsayılanları diğer uygulama verileri için devam eder.
 - OCR satır metni, koordinatları ve görsel boyutları eşleşen OCR metniyle birlikte sayfa kaydedildiğinde yerel olarak saklanır. Metin düzenlenirse satır-metni eşlemesi geçersizleştirilir; ham OCR bilgisi kaynak olarak korunur ve artık otomatik dışlama için kullanılmaz. Eski kayıtlar ile elle yazılmış veya eşlemesi bulunmayan sayfalarda OCR yerleşimi olmayabilir. Satır sonu tireleriyle birleşen ardışık satırlar önceden eşlemeyi kesiyordu; eşleme düzeltildi. Eski kayıtlarda boş kalan satır aralıkları, yalnızca sayfa metni OCR metniyle aynıysa ve her aralık kendi satır metnini tam kapsıyorsa analiz sırasında bellekte yeniden türetilir; veritabanına ve kayıtlı metne hiçbir şey yazılmaz.
@@ -95,7 +97,7 @@ Android OCR modeli uygulamayla paketlenir; ilk kullanımda model indirmek gerekm
 
 ML Kit telemetri bileşenleri içerir. Release internet izninin kaldırılması, bu bileşenlerin SDK içinde kapatılması anlamına gelmez.
 
-Android'de kurulu ve ağ gerektirmediğini bildiren Türkçe TTS sesi seçilir. Ses verilerinin ilk kurulumu internet gerektirebilir. TTS motoru ayrı bir sistem uygulaması olabileceğinden uygulamanın internet izni, motorun ağ erişimini belirlemez. iOS'ta çevrimdışı çalışma henüz doğrulanmamıştır.
+Android'de yalnızca kurulu ve ağ gerektirmediğini bildiren Türkçe TTS sesleri listelenir; varsayılan davranış bu seslerden birini seçer. Ses verilerinin ilk kurulumu internet gerektirebilir. TTS motoru ayrı bir sistem uygulaması olabileceğinden uygulamanın internet izni, motorun ağ erişimini belirlemez. iOS sesleri için eklenti ağ gereksinimi bildirmez; çevrimdışı çalışma henüz doğrulanmamıştır.
 
 ## Geliştirme
 

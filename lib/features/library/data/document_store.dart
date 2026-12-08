@@ -234,6 +234,27 @@ class DocumentStore {
     return rows.isEmpty ? null : rows.single;
   }
 
+  Future<String?> loadDeviceVoice() async {
+    final database = await _database;
+    final rows = await database.query(
+      'device_voice_preference',
+      where: 'id = 1',
+    );
+    return rows.isEmpty ? null : rows.single['voice_key'] as String;
+  }
+
+  Future<void> saveDeviceVoice(String? voiceKey) async {
+    final database = await _database;
+    if (voiceKey == null) {
+      await database.delete('device_voice_preference', where: 'id = 1');
+    } else {
+      await database.insert('device_voice_preference', {
+        'id': 1,
+        'voice_key': voiceKey,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
   Future<bool> hasCompletedIntro() async {
     final database = await _database;
     final rows = await database.query(

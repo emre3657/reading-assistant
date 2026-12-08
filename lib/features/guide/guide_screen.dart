@@ -329,7 +329,7 @@ class GuideScreen extends StatelessWidget {
         ],
         [
           TextSpan(text: 'Görünüm ve sesli okuma', style: _bold),
-          TextSpan(text: ' ile yazıyı, hızı ve '),
+          TextSpan(text: ' ile yazıyı, sesi, hızı ve '),
           TextSpan(text: 'Okunan cümleyi takip et', style: _bold),
           TextSpan(text: ' ayarını değiştir.'),
         ],

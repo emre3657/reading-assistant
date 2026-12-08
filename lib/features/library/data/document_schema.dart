@@ -3,7 +3,14 @@ import 'package:sqflite/sqflite.dart';
 import 'saved_document.dart';
 import 'turkish_text.dart';
 
-const documentDatabaseVersion = 16;
+const documentDatabaseVersion = 17;
+
+const createDeviceVoicePreferenceSql = '''
+CREATE TABLE device_voice_preference (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  voice_key TEXT NOT NULL
+)
+''';
 
 const createInstallationSettingsSql = '''
 CREATE TABLE IF NOT EXISTS installation_settings (
@@ -232,6 +239,9 @@ Future<void> createDocumentSchema(Database database, int version) async {
   await database.execute(createBookmarksSql);
   await database.execute(resetBookmarkOnEditSql);
   await database.execute(createInstallationSettingsSql);
+  if (version >= 17) {
+    await database.execute(createDeviceVoicePreferenceSql);
+  }
   await database.insert('installation_settings', {
     'key': 'welcome_guide_pending',
     'value': 1,
@@ -328,5 +338,8 @@ Future<void> upgradeDocumentSchema(
     await database.execute(createPageOcrLayoutSql);
     await database.execute(invalidatePageOcrMappingSql);
     await database.execute(createDocumentHeaderDecisionsSql);
+  }
+  if (oldVersion < 17 && newVersion >= 17) {
+    await database.execute(createDeviceVoicePreferenceSql);
   }
 }

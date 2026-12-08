@@ -224,7 +224,7 @@ void main() {
     speech.setup = const SpeechSetup(SpeechAvailability.noOfflineTurkishVoice);
     await controller.start('Merhaba');
     expect(controller.status, ListeningStatus.failed);
-    expect(controller.message, contains('internet gerektirmeyen Türkçe ses'));
+    expect(controller.message, contains('kullanılabilir Türkçe ses'));
     expect(controller.message, contains('Türkçe sesi yükleyin'));
     expect(speech.spoken, isEmpty);
   });

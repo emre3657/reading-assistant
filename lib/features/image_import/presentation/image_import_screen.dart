@@ -208,7 +208,23 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     final speechService =
         widget.speechService ?? (_ownedSpeechService = SpeechService());
 
-    _listening = ListeningController(speechService: speechService);
+    _listening = ListeningController(
+      speechService: speechService,
+      selectedVoice: () => _preferences?.deviceVoice,
+      onVoiceProblem: (key, unavailable) {
+        if (!mounted || _preferences?.deviceVoice != key) return;
+        if (unavailable) _preferences!.setDeviceVoice(null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              unavailable
+                  ? 'Seçilen ses bulunamadı. Sistem varsayılanı kullanılacak.'
+                  : 'Seçilen ses doğrulanamadı. Bu okumada sistem varsayılanı kullanılacak.',
+            ),
+          ),
+        );
+      },
+    );
     _controller.textController.attachListening(_listening);
     _listening.addListener(_onListeningChanged);
 
@@ -270,7 +286,11 @@ class _ImageImportScreenState extends State<ImageImportScreen>
   }
 
   Future<void> _openReadingSettings() async {
-    await showReadingSettings(context, preferences: _preferences!);
+    await showReadingSettings(
+      context,
+      preferences: _preferences!,
+      listening: _listening,
+    );
     if (mounted) _showPreferencesError();
   }
 

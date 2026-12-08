@@ -15,6 +15,24 @@ import 'fake_preferences_store.dart';
 void main() {
   sqfliteFfiInit();
 
+  test('device voice persists separately and reports save errors', () async {
+    final store = FakePreferencesStore();
+    final preferences = ReadingPreferences(store: store);
+    await preferences.load();
+    preferences.setDeviceVoice('first');
+    preferences.setDeviceVoice('second');
+    await preferences.pendingWrites;
+    expect(store.deviceVoice, 'second');
+    final reopened = ReadingPreferences(store: store);
+    await reopened.load();
+    expect(reopened.deviceVoice, 'second');
+    store.saveError = StateError('save');
+    reopened.setDeviceVoice(null);
+    await reopened.pendingWrites;
+    expect(reopened.errorMessage, contains('kaydedilemedi'));
+    expect(store.deviceVoice, 'second');
+  });
+
   test('defaults and invalid stored values are safe', () async {
     final store = FakePreferencesStore();
     final preferences = ReadingPreferences(store: store);

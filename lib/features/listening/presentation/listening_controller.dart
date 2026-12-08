@@ -52,7 +52,12 @@ enum ListeningStatus {
 ///
 /// The service is owned by whoever created it; this controller only uses it.
 class ListeningController extends ChangeNotifier {
-  ListeningController({required this.speechService, this.onSentenceStarted});
+  ListeningController({
+    required this.speechService,
+    this.onSentenceStarted,
+    this.selectedVoice,
+    this.onVoiceProblem,
+  });
 
   /// Largest piece handed to the engine in one call. A sentence longer than
   /// this (or the platform limit) is read in several pieces.
@@ -63,6 +68,10 @@ class ListeningController extends ChangeNotifier {
 
   final SpeechService speechService;
   final void Function(int sentenceIndex)? onSentenceStarted;
+  final String? Function()? selectedVoice;
+  final void Function(String voiceKey, bool unavailable)? onVoiceProblem;
+  static const voiceSample =
+      'Merhaba, bu sesi dinleyerek sana uygun olup olmadığına karar verebilirsin.';
 
   ListeningStatus _status = ListeningStatus.idle;
   String? _message;
@@ -71,6 +80,10 @@ class ListeningController extends ChangeNotifier {
   // Run whose engine stop is still pending in a jump; any newer run clears it.
   int _switchingRun = -1;
   bool _disposed = false;
+  bool _previewing = false;
+  int _previewRun = 0;
+  Future<void>? _previewPreparation;
+  Future<void>? _previewStop;
   Future<void> _stopTail = Future.value();
 
   String _text = '';
@@ -84,6 +97,7 @@ class ListeningController extends ChangeNotifier {
   ReadingSpeed _speed = ReadingSpeed.normal;
 
   ListeningStatus get status => _status;
+  bool get isPreviewing => _previewing;
 
   /// Chosen speed. It belongs to the controller, not to a session, so it
   /// survives stop, completion and new texts (not the app restart).
@@ -172,8 +186,11 @@ class ListeningController extends ChangeNotifier {
     _setState(ListeningStatus.starting);
 
     final SpeechSetup setup;
+    final voiceKey = selectedVoice?.call();
     try {
-      setup = await speechService.prepare();
+      if (_previewing || _previewStop != null) await cancelPreview();
+      if (_disposed || run != _run) return;
+      setup = await speechService.prepare(voiceKey: voiceKey);
     } catch (_) {
       if (run != _run) return;
       _setState(
@@ -184,10 +201,14 @@ class ListeningController extends ChangeNotifier {
       return;
     }
     if (run != _run) return;
+    if (voiceKey != null &&
+        (setup.voiceUnavailable || setup.voiceCheckFailed)) {
+      onVoiceProblem?.call(voiceKey, setup.voiceUnavailable);
+    }
     if (setup.availability != SpeechAvailability.ready) {
       _setState(
         ListeningStatus.failed,
-        'Cihazda internet gerektirmeyen Türkçe ses bulunamadı. Cihazın '
+        'Cihazda kullanılabilir Türkçe ses bulunamadı. Cihazın '
         'ayarlarından Metin okuma (TTS) bölümünü açıp Türkçe sesi yükleyin.',
       );
       return;
@@ -215,6 +236,65 @@ class ListeningController extends ChangeNotifier {
 
     _setState(ListeningStatus.speaking);
     await _play(run);
+  }
+
+  /// Samples a voice only while no reading session is active.
+  Future<SpeechOutcome> previewVoice(String? voiceKey) async {
+    if (_disposed || isActive || _previewing || _previewStop != null) {
+      throw StateError('A speech session is active.');
+    }
+    _previewing = true;
+    final run = ++_previewRun;
+    notifyListeners();
+    try {
+      final preparation = () async {
+        final setup = await speechService.prepare(voiceKey: voiceKey);
+        if (setup.availability == SpeechAvailability.ready &&
+            !setup.voiceUnavailable &&
+            !setup.voiceCheckFailed) {
+          await speechService.setSpeechRate(1);
+        }
+        return setup;
+      }();
+      _previewPreparation = preparation.then<void>(
+        (_) {},
+        onError: (Object _) {},
+      );
+      final setup = await preparation;
+      if (_disposed || run != _previewRun) return SpeechOutcome.stopped;
+      if (setup.availability != SpeechAvailability.ready ||
+          setup.voiceUnavailable ||
+          setup.voiceCheckFailed) {
+        return SpeechOutcome.failed;
+      }
+      return await speechService.speak(voiceSample);
+    } finally {
+      if (run == _previewRun) {
+        _previewPreparation = null;
+        _previewing = false;
+        if (!_disposed) notifyListeners();
+      }
+    }
+  }
+
+  Future<void> cancelPreview() {
+    final existing = _previewStop;
+    if (existing != null) return existing;
+    if (!_previewing) return Future.value();
+    _previewRun++;
+    final preparation = _previewPreparation;
+    final stopping = () async {
+      await preparation;
+      await _engineStop();
+    }();
+    final completed = stopping.whenComplete(() {
+      _previewStop = null;
+      _previewPreparation = null;
+      _previewing = false;
+      if (!_disposed) notifyListeners();
+    });
+    _previewStop = completed;
+    return completed;
   }
 
   /// Pauses by stopping the engine. The position stays on the current
@@ -447,6 +527,13 @@ class ListeningController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     final wasActive = isActive;
+    if (_previewing || _previewStop != null) {
+      unawaited(
+        cancelPreview().catchError((Object error) {
+          debugPrint('Ses önizlemesi durdurulamadı: $error');
+        }),
+      );
+    }
     _disposed = true;
     _run++;
     wordProgress.dispose();

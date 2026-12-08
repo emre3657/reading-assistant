@@ -47,7 +47,7 @@ class _ReadySpeechService extends SpeechService {
   _ReadySpeechService(_Tts tts) : super(tts: tts);
 
   @override
-  Future<SpeechSetup> prepare() async =>
+  Future<SpeechSetup> prepare({String? voiceKey}) async =>
       const SpeechSetup(SpeechAvailability.ready);
 
   @override
@@ -423,12 +423,14 @@ void main() {
         child: MaterialApp(
           home: SavedDocumentScreen(
             document: SavedDocument(
-              id: 1,
+              id: 7,
               title: 'Not',
               category: DocumentCategory.note,
               text: 'Bir iki.',
               createdAt: DateTime(2024),
             ),
+            pageId: 1,
+            store: _PageStore(),
             speechService: speech,
           ),
         ),
