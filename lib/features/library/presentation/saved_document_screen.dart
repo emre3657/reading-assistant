@@ -218,6 +218,13 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   bool _transitioning = false;
   bool _pageDialogOpen = false;
   bool _managingReadingExclusions = false;
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  final _otherSnackBars =
+      <ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>{};
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _exclusionNotice;
+  final _notifiedExclusionCandidates = <String>{};
+  bool _readerRouteCurrent = true;
+  int _exclusionVisibilityEpoch = 0;
   bool _exitInProgress = false;
   bool _allowPop = false;
   bool _pagesLoading = false;
@@ -322,6 +329,17 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final routeCurrent = ModalRoute.of(context)?.isCurrent == true;
+    if (_readerRouteCurrent && !routeCurrent) _exclusionVisibilityEpoch++;
+    _readerRouteCurrent = routeCurrent;
+    final notice = _exclusionNotice;
+    if (notice != null && !routeCurrent) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_exclusionNotice, notice)) {
+          _dismissExclusionNotice();
+        }
+      });
+    }
     final preferences =
         ReadingPreferencesScope.maybeOf(context) ??
         (widget.store == null
@@ -623,28 +641,110 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     }
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  void _showScreenSnackBar(SnackBar snackBar, {bool replaceCurrent = false}) {
+    final messenger = _messengerKey.currentState;
+    if (messenger == null) return;
+    _dismissExclusionNotice();
+    if (replaceCurrent) messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(snackBar);
+    _otherSnackBars.add(controller);
+    unawaited(
+      controller.closed.then((_) {
+        _otherSnackBars.remove(controller);
+      }),
+    );
   }
 
-  Future<void> _manageReadingExclusions() async {
-    if (_managingReadingExclusions ||
-        _listeningStartPending ||
-        _exitInProgress) {
+  void _showMessage(String message) => _showScreenSnackBar(
+    SnackBar(content: Text(message)),
+    replaceCurrent: true,
+  );
+
+  bool _isExclusionNoticePage(int? pageId, String text) =>
+      mounted &&
+      _foreground &&
+      !_exitInProgress &&
+      !_editing &&
+      _pageId == pageId &&
+      _saved.text == text &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _dismissExclusionNotice() {
+    if (_exclusionNotice == null) return;
+    _exclusionNotice = null;
+    _messengerKey.currentState?.removeCurrentSnackBar();
+  }
+
+  void _notifyExclusionCandidates(Set<String> keys) {
+    final pageId = _pageId;
+    final text = _saved.text;
+    final messenger = _messengerKey.currentState;
+    if (keys.difference(_notifiedExclusionCandidates).isEmpty ||
+        _exclusionNotice != null ||
+        _otherSnackBars.isNotEmpty ||
+        messenger == null ||
+        !_isExclusionNoticePage(pageId, text)) {
       return;
     }
+    late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
+    controller;
+    controller = messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Atlanabilecek öğeler bulundu'),
+        action: SnackBarAction(
+          label: 'İncele',
+          onPressed: () {
+            if (!identical(_exclusionNotice, controller)) return;
+            _exclusionNotice = null;
+            if (!_isExclusionNoticePage(pageId, text)) return;
+            unawaited(_manageReadingExclusions(notifiedKeys: keys));
+          },
+        ),
+      ),
+    );
+    _exclusionNotice = controller;
+    unawaited(
+      controller.closed.then((reason) {
+        if (!identical(_exclusionNotice, controller)) return;
+        _exclusionNotice = null;
+        if (reason == SnackBarClosedReason.timeout &&
+            _isExclusionNoticePage(pageId, text)) {
+          _notifiedExclusionCandidates.addAll(keys);
+        }
+      }),
+    );
+  }
+
+  Future<void> _manageReadingExclusions({Set<String>? notifiedKeys}) async {
+    if (_managingReadingExclusions ||
+        _listeningStartPending ||
+        _exitInProgress ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final pageId = _pageId;
+    final text = _saved.text;
+    final visibilityEpoch = _exclusionVisibilityEpoch;
     setState(() => _managingReadingExclusions = true);
     try {
       final pages = await _store.pages(_saved.id);
-      if (!mounted || _exitInProgress) return;
+      if (!_isExclusionNoticePage(pageId, text) ||
+          visibilityEpoch != _exclusionVisibilityEpoch) {
+        return;
+      }
       final saved = await _store.headerDecisions(_saved.id);
-      if (!mounted || _exitInProgress) return;
+      if (!_isExclusionNoticePage(pageId, text) ||
+          visibilityEpoch != _exclusionVisibilityEpoch) {
+        return;
+      }
       final analysis = analyzeRepeatedHeaders(
         pages: pages,
         savedDecisions: saved,
       );
+      if (notifiedKeys != null) {
+        _notifiedExclusionCandidates.addAll(notifiedKeys);
+      }
+      if (!mounted) return;
       final decisions = await showDialog<List<HeaderDecision>>(
         context: context,
         builder: (_) => HeaderDecisionDialog(
@@ -653,17 +753,17 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           showUnverified: true,
         ),
       );
-      if (!mounted || _exitInProgress || decisions == null) return;
+      if (!_isExclusionNoticePage(pageId, text) || decisions == null) return;
       await _store.saveHeaderDecisions(
         documentId: _saved.id,
         decisions: decisions,
       );
-      if (!mounted || _exitInProgress) return;
+      if (!_isExclusionNoticePage(pageId, text)) return;
       _showMessage(
         'Seçimler kaydedildi. Sonraki okuma başlatıldığında uygulanacak.',
       );
     } catch (_) {
-      if (mounted && !_exitInProgress) {
+      if (_isExclusionNoticePage(pageId, text)) {
         _showMessage(
           'Sesli okuma seçimleri işlenemedi. Tekrar deneyebilirsin.',
         );
@@ -847,6 +947,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     VoidCallback? alsoSet,
   }) {
     final target = pages[index];
+    if (target.id != _pageId) {
+      _exclusionVisibilityEpoch++;
+      _dismissExclusionNotice();
+    }
     _readFromToken++;
     _listeningStartToken++;
     _followKey.currentState?.cancelReveal();
@@ -1236,9 +1340,11 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     required int? pageId,
     required String text,
   }) async {
+    var visibilityEpoch = _exclusionVisibilityEpoch;
     try {
       while (_isCurrentListeningStart(requestToken, pageId, text)) {
         List<SentenceSpan> excludedRanges;
+        var unreviewedKeys = <String>{};
         try {
           final cachedPages = _pages;
           final currentPageIsCached =
@@ -1249,49 +1355,35 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
           final pages = currentPageIsCached
               ? cachedPages!
               : await _store.pages(_saved.id);
-          if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
+          if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+              visibilityEpoch != _exclusionVisibilityEpoch) {
+            return;
+          }
           final savedDecisions = await _store.headerDecisions(_saved.id);
-          if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-          var analysis = analyzeRepeatedHeaders(
+          if (!_isCurrentListeningStart(requestToken, pageId, text) ||
+              visibilityEpoch != _exclusionVisibilityEpoch) {
+            return;
+          }
+          final analysis = analyzeRepeatedHeaders(
             pages: pages,
             savedDecisions: savedDecisions,
           );
-          final decidedKeys = savedDecisions
-              .map((decision) => decision.key)
-              .toSet();
-          final unreviewed = analysis.candidates
-              .where(
-                (candidate) => !decidedKeys.contains(candidate.decision.key),
-              )
-              .toList();
-          if (unreviewed.isNotEmpty) {
-            if (!mounted) return;
-            final answers = await showDialog<List<HeaderDecision>>(
-              context: context,
-              builder: (_) => HeaderDecisionDialog(
-                candidates: unreviewed,
-                decisions: const [],
-                title: 'Sesli okumada atlanacaklar',
-                description:
-                    'İşaretlediklerin yalnızca sesli okumadan çıkarılır. '
-                    'Kayıtlı sayfa metni değişmez.',
-              ),
-            );
-            if (!_isCurrentListeningStart(requestToken, pageId, text) ||
-                answers == null) {
-              return;
+          final savedByKey = {
+            for (final decision in savedDecisions) decision.key: decision,
+          };
+          for (final candidate in analysis.candidates) {
+            final group = savedByKey[candidate.decision.key];
+            if (candidate.decision.kind != 'page_number') {
+              if (group == null) unreviewedKeys.add(candidate.decision.key);
+            } else {
+              for (final occurrence in candidate.occurrences) {
+                final key = pageNumberItemKey(occurrence);
+                if (!savedByKey.containsKey(key) &&
+                    !(group?.excluded ?? false)) {
+                  unreviewedKeys.add(key);
+                }
+              }
             }
-            await _store.saveHeaderDecisions(
-              documentId: _saved.id,
-              decisions: answers,
-            );
-            if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-            final updatedDecisions = await _store.headerDecisions(_saved.id);
-            if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
-            analysis = analyzeRepeatedHeaders(
-              pages: pages,
-              savedDecisions: updatedDecisions,
-            );
           }
           DocumentPage? currentPage;
           for (final page in pages) {
@@ -1309,8 +1401,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
               ? const []
               : analysis.excludedRanges(currentPage.id);
         } catch (_) {
+          unreviewedKeys = {};
           if (!mounted ||
-              !_isCurrentListeningStart(requestToken, pageId, text)) {
+              !_isCurrentListeningStart(requestToken, pageId, text) ||
+              visibilityEpoch != _exclusionVisibilityEpoch) {
             return;
           }
           final choice = await _askExclusionsError();
@@ -1318,7 +1412,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
               choice == null) {
             return;
           }
-          if (choice == _ExclusionsErrorChoice.retry) continue;
+          if (choice == _ExclusionsErrorChoice.retry) {
+            visibilityEpoch = _exclusionVisibilityEpoch;
+            continue;
+          }
           excludedRanges = const [];
         }
         if (!_isCurrentListeningStart(requestToken, pageId, text)) return;
@@ -1330,6 +1427,9 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
             excludedRanges: excludedRanges,
           ),
         );
+        if (unreviewedKeys.isNotEmpty) {
+          _notifyExclusionCandidates(unreviewedKeys);
+        }
         return;
       }
     } finally {
@@ -1374,7 +1474,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       _pageId == pageId &&
       _saved.text == text &&
       !_editing &&
-      !_exitInProgress;
+      !_exitInProgress &&
+      ModalRoute.of(context)?.isCurrent == true;
 
   void _clearListeningStartPending(int requestToken) {
     if (!mounted || requestToken != _listeningStartToken) return;
@@ -1656,6 +1757,8 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         if (!mounted || !_listening.canResume) return;
       }
       if (!mounted || !_foreground || token != _navigationToken) return;
+      _exclusionVisibilityEpoch++;
+      _dismissExclusionNotice();
       setState(() {
         _readFromToken++;
         _clearSentenceSelection();
@@ -1791,7 +1894,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         await _listening.stop();
         if (!mounted) return;
         if (_listening.status == ListeningStatus.failed) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          _showScreenSnackBar(
             SnackBar(
               content: Text(_listening.message ?? 'Okuma durdurulamadı.'),
             ),
@@ -1801,6 +1904,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
       }
 
       // Rebuild PopScope before asking Navigator to leave the route.
+      _dismissExclusionNotice();
       setState(() => _allowPop = true);
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -1814,8 +1918,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
     if (_exitInProgress) return;
     final saved = await _persist();
     if (!saved || !mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Kayıt güncellendi.')));
+    _showScreenSnackBar(const SnackBar(content: Text('Kayıt güncellendi.')));
   }
 
   Future<void> _cancelEditing() async {
@@ -1927,21 +2030,24 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([_listening, _textController]),
-      builder: (context, _) {
-        return PopScope(
-          canPop: _allowPop,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) {
-              unawaited(_requestExit());
-            }
-          },
-          child: _editing
-              ? _buildEditScreen(context)
-              : _buildReadScreen(context),
-        );
-      },
+    return ScaffoldMessenger(
+      key: _messengerKey,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_listening, _textController]),
+        builder: (context, _) {
+          return PopScope(
+            canPop: _allowPop,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) {
+                unawaited(_requestExit());
+              }
+            },
+            child: _editing
+                ? _buildEditScreen(context)
+                : _buildReadScreen(context),
+          );
+        },
+      ),
     );
   }
 

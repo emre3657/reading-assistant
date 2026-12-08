@@ -254,9 +254,11 @@ class GuideScreen extends StatelessWidget {
       [
         [
           TextSpan(
-            text:
-                'Kayıtlı içerikte önerilen üst başlıkları, sayfa '
-                'numaralarını ve dipnotları incele; atlanacakları seç.',
+            text: 'Okuma başladığında yeni adaylar bulunursa bildirimdeki ',
+          ),
+          TextSpan(text: 'İncele', style: _bold),
+          TextSpan(
+            text: ' ile üst başlıkları, sayfa numaralarını ve dipnotları seç.',
           ),
         ],
         [

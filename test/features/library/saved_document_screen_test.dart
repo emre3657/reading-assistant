@@ -10,6 +10,7 @@ import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
 import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 import 'package:reading_assistant/features/library/data/saved_document.dart';
 import 'package:reading_assistant/features/library/presentation/library_screen.dart';
+import 'package:reading_assistant/features/library/presentation/document_contents_screen.dart';
 import 'package:reading_assistant/features/library/presentation/saved_document_screen.dart';
 
 import '../listening/fake_speech_service.dart';
@@ -27,6 +28,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Completer<void>? updateGate;
   Completer<void>? headerDecisionsGate;
   Object? headerDecisionsError;
+  Object? pagesError;
   Completer<void>? saveDecisionsGate;
   List<HeaderDecision> decisions = [];
   int saveDecisionsCalls = 0;
@@ -75,6 +77,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
 
   @override
   Future<List<DocumentPage>> pages(int documentId) async {
+    if (pagesError != null) throw pagesError!;
     if (pagesOverride case final pages?) return pages;
     final document = await getDocument(documentId);
     return document == null
@@ -165,6 +168,41 @@ DocumentPage _pageWithHeader(int id, int position) {
         top: index == 0 ? 30 : 300 + (index - 1) * 45,
         right: index == 0 ? 480 : 800,
         bottom: index == 0 ? 52 : 325 + (index - 1) * 45,
+        textStart: start,
+        textEnd: start + line.length,
+      ),
+    );
+  }
+  return DocumentPage(
+    id: id,
+    documentId: 7,
+    position: position,
+    text: text,
+    ocrLayout: PageOcrLayout(
+      sourceText: text,
+      imageWidth: 1000,
+      imageHeight: 1000,
+      mappedText: text,
+      lines: lines,
+    ),
+  );
+}
+
+DocumentPage _pageWithNumber(int id, int position, String number) {
+  final text =
+      '$number\nBirinci gövde satırı.\nİkinci gövde satırı.\n'
+      'Üçüncü gövde satırı.';
+  final lines = <PageOcrLine>[];
+  for (final (index, line) in text.split('\n').indexed) {
+    final start = text.indexOf(line);
+    lines.add(
+      PageOcrLine(
+        text: line,
+        blockIndex: index == 0 ? 0 : 1,
+        left: index == 0 ? 50 : 100,
+        top: index == 0 ? 30 : 300 + (index - 1) * 50,
+        right: index == 0 ? 75 : 800,
+        bottom: index == 0 ? 50 : 325 + (index - 1) * 50,
         textStart: start,
         textEnd: start + line.length,
       ),
@@ -457,53 +495,16 @@ void main() {
       }
     }
 
-    testWidgets(
-      'are offered in the existing prompt and skipped once approved',
-      (tester) async {
-        final speech = FakeSpeechService();
-        final store = await open(tester, speech);
-        await _startReading(tester);
-
-        expect(find.text('Dipnotlar'), findsOneWidget);
-        expect(find.byType(AlertDialog), findsOneWidget, reason: 'one prompt');
-        expect(
-          tester
-              .widget<CheckboxListTile>(
-                find.byKey(const ValueKey('footnotes-all')),
-              )
-              .value,
-          isFalse,
-          reason: 'nothing is selected by default',
-        );
-        await tester.tap(find.byKey(const ValueKey('footnotes-all')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Kaydet'));
-        await tester.pumpAndSettle();
-
-        expect(
-          store.decisions.where((d) => d.kind == 'footnote' && d.excluded),
-          hasLength(4),
-        );
-        await speakAll(tester, speech);
-        final spoken = _spokenText(speech);
-        expect(spoken, isNotEmpty);
-        for (final text in noteTexts) {
-          expect(spoken, isNot(contains(text)));
-        }
-        expect(
-          find.text(notesPage().text),
-          findsOneWidget,
-          reason: 'the displayed text keeps the notes',
-        );
-      },
-    );
-
-    testWidgets('unapproved footnotes are still read', (tester) async {
+    testWidgets('unreviewed footnotes do not block reading or get skipped', (
+      tester,
+    ) async {
       final speech = FakeSpeechService();
-      await open(tester, speech);
+      final store = await open(tester, speech);
       await _startReading(tester);
-      await tester.tap(find.text('Kaydet'));
-      await tester.pumpAndSettle();
+      expect(speech.isSpeaking, isTrue);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      expect(store.saveDecisionsCalls, 0);
       await speakAll(tester, speech);
 
       final spoken = _spokenText(speech);
@@ -512,34 +513,477 @@ void main() {
       }
     });
 
-    testWidgets('cancelling the prompt starts nothing and saves nothing', (
+    testWidgets('review leaves the session unchanged and applies next time', (
+      tester,
+    ) async {
+      final speech = FakeSpeechService();
+      final store = await open(tester, speech);
+      final candidates =
+          analyzeRepeatedHeaders(pages: [notesPage()], savedDecisions: const [])
+              .candidates
+              .where((candidate) => candidate.decision.kind == 'footnote')
+              .toList();
+      final first = candidates.first.decision;
+      store.decisions = [
+        HeaderDecision(
+          key: first.key,
+          kind: first.kind,
+          label: first.label,
+          excluded: true,
+        ),
+      ];
+      await _startReading(tester);
+      expect(speech.isSpeaking, isTrue);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('İncele'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dipnotlar'), findsOneWidget);
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('footnotes-all')),
+            )
+            .value,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('footnotes-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(speech.isSpeaking, isTrue);
+      expect(speech.stopCalls, 0);
+      expect(
+        store.decisions.where((d) => d.kind == 'footnote' && d.excluded),
+        hasLength(4),
+      );
+      await speakAll(tester, speech);
+      final firstSession = _spokenText(speech);
+      for (final occurrence in candidates.first.occurrences) {
+        expect(firstSession, isNot(contains(occurrence.text)));
+      }
+      for (final candidate in candidates.skip(1)) {
+        for (final occurrence in candidate.occurrences) {
+          expect(firstSession, contains(occurrence.text));
+        }
+      }
+      final previousCount = speech.spoken.length;
+      await _startReading(tester);
+      await speakAll(tester, speech);
+      final nextSession = speech.spoken
+          .skip(previousCount)
+          .join(' ')
+          .replaceAll(RegExp(r'\s+'), ' ');
+      for (final text in noteTexts) {
+        expect(nextSession, isNot(contains(text)));
+      }
+      expect(find.text(notesPage().text), findsOneWidget);
+    });
+
+    testWidgets('dismissed candidates do not notify on every start', (
       tester,
     ) async {
       final speech = FakeSpeechService();
       final store = await open(tester, speech);
       await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('İncele'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Vazgeç'));
       await tester.pumpAndSettle();
+      expect(speech.isSpeaking, isTrue);
+      expect(store.saveDecisionsCalls, 0);
+      await _stopReading(tester);
+      await _startReading(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(speech.isSpeaking, isTrue);
+    });
 
-      expect(speech.spoken, isEmpty);
+    testWidgets('saved decisions for all candidates do not notify', (
+      tester,
+    ) async {
+      final speech = FakeSpeechService();
+      final store = await open(tester, speech);
+      store.decisions = analyzeRepeatedHeaders(
+        pages: [notesPage()],
+        savedDecisions: const [],
+      ).decisions;
+      await _startReading(tester);
+      expect(speech.isSpeaking, isTrue);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
       expect(store.saveDecisionsCalls, 0);
     });
 
-    testWidgets('decided footnotes are not asked about again', (tester) async {
+    testWidgets('newly found candidates can notify in the same reader', (
+      tester,
+    ) async {
       final speech = FakeSpeechService();
-      await open(tester, speech);
+      final first = notesPage();
+      const emptySecond = DocumentPage(
+        id: 702,
+        documentId: 7,
+        position: 1,
+        text: 'Başka sayfa.',
+      );
+      final store = FakeDocumentStore([_doc(text: first.text)])
+        ..pagesOverride = [first, emptySecond];
+      await _show(
+        tester,
+        store,
+        speech,
+        pageId: 701,
+        pageNumber: 1,
+        disableAnimations: true,
+      );
       await _startReading(tester);
-      await tester.tap(find.text('Kaydet'));
-      await tester.pumpAndSettle();
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
       await _stopReading(tester);
-
+      final second = realFootnotePage(1, id: 702, position: 1);
+      store.pagesOverride = [first, second];
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
       await _startReading(tester);
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(speech.spoken, hasLength(greaterThan(1)));
+      expect(speech.isSpeaking, isTrue);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
     });
   });
 
   group('reader exclusion management', () {
+    testWidgets('candidate notice is removed when returning to the page list', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page];
+      final speech = FakeSpeechService();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DocumentContentsScreen(
+            document: store.documents.first,
+            store: store,
+            speechService: speech,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sayfa 1'));
+      await tester.pumpAndSettle();
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Sayfa 1'), findsOneWidget);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(find.text('İncele'), findsNothing);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('page changes discard the old notice without reviewing it', (
+      tester,
+    ) async {
+      final first = realFootnotePage(10, id: 701, position: 0);
+      const second = DocumentPage(
+        id: 702,
+        documentId: 7,
+        position: 1,
+        text: 'Başka sayfa.',
+      );
+      final store = FakeDocumentStore([_doc(text: first.text)])
+        ..pagesOverride = [first, second];
+      final speech = FakeSpeechService();
+      await _show(
+        tester,
+        store,
+        speech,
+        pageId: 701,
+        pageNumber: 1,
+        disableAnimations: true,
+      );
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(find.text('İncele'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('previous-page')));
+      await tester.pumpAndSettle();
+      await _startReading(tester);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('late candidate analysis cannot notify after leaving', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page]
+        ..headerDecisionsGate = Completer<void>();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('aç'), findsOneWidget);
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(speech.spoken, isEmpty);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('a covered route cannot show a late analysis', (tester) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page]
+        ..headerDecisionsGate = Completer<void>();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      final navigator = Navigator.of(
+        tester.element(find.byType(SavedDocumentScreen)),
+      );
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Başka ekran')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Başka ekran'), findsOneWidget);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(speech.spoken, isEmpty);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      await _startReading(tester);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+    });
+
+    testWidgets('returning before analysis completes does not revive it', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page]
+        ..headerDecisionsGate = Completer<void>();
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      final navigator = Navigator.of(
+        tester.element(find.byType(SavedDocumentScreen)),
+      );
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Başka ekran')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navigator.pop();
+      await tester.pumpAndSettle();
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(speech.spoken, isEmpty);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      await _startReading(tester);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+    });
+
+    testWidgets('editing replaces the reader without carrying its notice', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      await _enterEdit(tester);
+      expect(find.byKey(const ValueKey('document-text')), findsOneWidget);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      expect(find.text('İncele'), findsNothing);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('covering the reader removes its notice without reviewing it', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      final navigator = Navigator.of(
+        tester.element(find.byType(SavedDocumentScreen)),
+      );
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Başka ekran')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsNothing);
+      await _stopReading(tester);
+      await _startReading(tester);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('leaving during review loading does not mark candidates seen', (
+      tester,
+    ) async {
+      final first = realFootnotePage(10, id: 701, position: 0);
+      const second = DocumentPage(
+        id: 702,
+        documentId: 7,
+        position: 1,
+        text: 'Başka sayfa.',
+      );
+      final store = FakeDocumentStore([_doc(text: first.text)])
+        ..pagesOverride = [first, second];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      store.headerDecisionsGate = Completer<void>();
+      await tester.tap(find.text('İncele'));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('previous-page')));
+      await tester.pumpAndSettle();
+      store.headerDecisionsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await _startReading(tester);
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('a stale action cannot open review on another page', (
+      tester,
+    ) async {
+      final first = realFootnotePage(10, id: 701, position: 0);
+      final second = realFootnotePage(1, id: 702, position: 1);
+      final store = FakeDocumentStore([_doc(text: first.text)])
+        ..pagesOverride = [first, second];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      final oldAction = tester
+          .widget<SnackBarAction>(find.byType(SnackBarAction))
+          .onPressed;
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      oldAction();
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.text('İncele'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dipnotlar'), findsOneWidget);
+      expect(speech.isSpeaking, isTrue);
+      expect(store.saveDecisionsCalls, 0);
+    });
+
+    testWidgets('page changes do not clear a different error message', (
+      tester,
+    ) async {
+      final first = realFootnotePage(10, id: 701, position: 0);
+      const second = DocumentPage(
+        id: 702,
+        documentId: 7,
+        position: 1,
+        text: 'Başka sayfa.',
+      );
+      final store = FakeDocumentStore([_doc(text: first.text)])
+        ..pagesOverride = [first, second];
+      await _show(
+        tester,
+        store,
+        FakeSpeechService(),
+        pageId: 701,
+        disableAnimations: true,
+      );
+      await _startReading(tester);
+      store.pagesError = StateError('disk');
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sayfa açılamadı. Mevcut sayfa korundu.'),
+        findsOneWidget,
+      );
+      store.pagesError = null;
+      await tester.tap(find.byKey(const ValueKey('next-page')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sayfa 2 / 2'), findsOneWidget);
+      expect(
+        find.text('Sayfa açılamadı. Mevcut sayfa korundu.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a new number in a reviewed group is not silently selected', (
+      tester,
+    ) async {
+      final pages = [
+        _pageWithNumber(701, 0, '75'),
+        _pageWithNumber(702, 1, '77'),
+      ];
+      final group =
+          analyzeRepeatedHeaders(
+            pages: pages,
+            savedDecisions: const [],
+          ).candidates.singleWhere(
+            (candidate) => candidate.decision.kind == 'page_number',
+          );
+      final oldNumber = group.occurrences.singleWhere((o) => o.pageId == 701);
+      final store = FakeDocumentStore([_doc(text: pages.last.text)])
+        ..pagesOverride = pages
+        ..decisions = [
+          group.decision,
+          HeaderDecision(
+            key: pageNumberItemKey(oldNumber),
+            kind: 'page_number',
+            label: 'Sayfa numarası: 75',
+            excluded: true,
+          ),
+        ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 702, pageNumber: 2);
+      await _startReading(tester);
+      expect(speech.spoken.first, contains('77'));
+      expect(find.text('Atlanabilecek öğeler bulundu'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('İncele'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('page-numbers-all')),
+            )
+            .value,
+        isNull,
+      );
+      expect(store.saveDecisionsCalls, 0);
+    });
+
     testWidgets(
       'manages the document without interrupting the current reading',
       (tester) async {
