@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../listening/presentation/sentence_highlight.dart';
+import '../../library/data/document_page.dart';
+import '../../library/data/footnote_detector.dart';
 import '../../library/data/ocr_line_mapping.dart';
 import '../../library/data/page_ocr_layout.dart';
 import '../services/image_picker_service.dart';
@@ -148,13 +150,23 @@ class ImageImportController extends ChangeNotifier {
 
   PageOcrLayout? pageOcrLayoutFor(String pageText) {
     final ocr = _ocrResult;
-    final width = ocr?.imageWidth;
-    final height = ocr?.imageHeight;
-    if (ocr == null || width == null || height == null) return null;
+    if (ocr == null) return null;
 
     final generatedText = _generatedText;
     final canMap = generatedText != null && pageText == generatedText;
     final ordered = orderOcrResult(ocr);
+    return _pageOcrLayout(ocr, ordered, pageText, canMap: canMap);
+  }
+
+  PageOcrLayout? _pageOcrLayout(
+    OcrResult ocr,
+    OcrResult ordered,
+    String pageText, {
+    required bool canMap,
+  }) {
+    final width = ocr.imageWidth;
+    final height = ocr.imageHeight;
+    if (width == null || height == null) return null;
     final ranges = canMap
         ? mapOcrLinesToText([
             for (final line in ordered.lines) line.text,
@@ -175,6 +187,33 @@ class ImageImportController extends ChangeNotifier {
       lines: List.unmodifiable(lines),
       mappedText: canMap ? pageText : null,
     );
+  }
+
+  String _joinedOcrText(OcrResult ocr, OcrResult ordered) {
+    final text = joinOcrResult(ordered);
+    final layout = _pageOcrLayout(ocr, ordered, text, canMap: true);
+    if (layout == null) return text;
+    final notes = scanPageFootnotes(
+      DocumentPage(
+        id: 0,
+        documentId: 0,
+        position: 0,
+        text: text,
+        ocrLayout: layout,
+      ),
+    ).notes;
+    var result = text;
+    for (var i = notes.length - 1; i > 0; i--) {
+      final end = notes[i - 1].lines.last.range.end;
+      final start = notes[i].lines.first.range.start;
+      if (end > start) continue;
+      final gap = text.substring(end, start);
+      if (gap.trim().isNotEmpty || RegExp(r'\n[^\S\r\n]*\r?\n').hasMatch(gap)) {
+        continue;
+      }
+      result = result.replaceRange(end, start, '\n\n');
+    }
+    return result;
   }
 
   /// True when the user changed the text after OCR (or typed it themselves).
@@ -555,7 +594,7 @@ class ImageImportController extends ChangeNotifier {
     _joinLines = value;
     if (ocr != null && !_isRecognizing) {
       final ordered = orderOcrResult(ocr);
-      final display = value ? joinOcrResult(ordered) : ordered.text;
+      final display = value ? _joinedOcrText(ocr, ordered) : ordered.text;
       _generatedText = display;
       textController.value = TextEditingValue(text: display);
     }
@@ -635,7 +674,9 @@ class ImageImportController extends ChangeNotifier {
             'fotoğrafla "Metni çıkar" düğmesine tekrar basabilirsin.';
       } else {
         final ordered = orderOcrResult(ocr);
-        final display = _joinLines ? joinOcrResult(ordered) : ordered.text;
+        final display = _joinLines
+            ? _joinedOcrText(ocr, ordered)
+            : ordered.text;
         _generatedText = display;
         _ocrResult = ocr;
         textController.value = TextEditingValue(text: display);

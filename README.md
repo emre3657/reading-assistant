@@ -25,6 +25,8 @@ Yeni kurulumlarda atlanabilir üç adımlı kısa tanıtım gösterilir. Ana men
 
 OCR satırları konumlarına göre okuma sırasına yerleştirilmeye çalışılır. Ham metinde boş paragraf satırları varsa veya metin satırlarla kesin eşleşmiyorsa ham sıra korunur. “Satırları birleştir” seçeneği basılı satır sonlarını birleştirir; yerleşimden başlık, paragraf, liste ve belirgin dize ayrımlarını, ayrıca satır sonunda tireyle bölünmüş kelimeleri tahmin eder. Bu ayrımlar kesin değildir. Yeni görsel taslaklarında varsayılan olarak açıktır ve OCR öncesinde veya sırasında değiştirilebilir. Kapatıldığında satır sonları gösterilir; elle düzenleme varsa önce onay istenir. Ham OCR sonucu oturumda korunur.
 
+Satır birleştirme açıkken, yerleşim ve metin aralıklarıyla güvenle belirlenen ayrı dipnotların arasına boş satır eklenir. Belirsiz durumlar değiştirilmez; eski kayıtlar yeniden yazılmaz.
+
 Belge tarayıcı Android'de ML Kit’in tam modunu, iOS'ta VisionKit'i kullanır. Android'de tarayıcı bileşenleri ilk kullanımda Google Play Services tarafından indirilebilir; çevrimdışı ilk açılış garanti değildir. ML Kit açılamazsa paket bildirim vermeden kendi manuel kırpma yoluna geçebilir; bu yol büyük görselleri küçültüp JPEG olarak kaydeder. “Fotoğraf çek” alternatifi kullanılabilir. iOS tarayıcısı bazı cihazlarda kullanılamayabilir ve çoklu taramada sınırı aşan sayfaları sonradan atar; uygulama sayıyı bildirir. Görsel değiştirmede fazladan sayfa varsa hiçbir değişiklik uygulanmaz. Tarama sonrasında ikinci bir kırpma otomatik açılmaz; sonuç üzerinde mevcut kırpma ve döndürme araçları kullanılabilir. Tarayıcı işlemesi OCR başarısını garanti etmez.
 
 ### Sesli okuma

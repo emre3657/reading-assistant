@@ -4,11 +4,57 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_controller.dart';
+import 'package:reading_assistant/features/image_import/services/ocr_reading_order.dart';
 import 'package:reading_assistant/features/image_import/services/ocr_result.dart';
+import 'package:reading_assistant/features/image_import/services/ocr_text_formatter.dart';
+import 'package:reading_assistant/features/library/data/document_page.dart';
+import 'package:reading_assistant/features/library/data/footnote_detector.dart';
+import 'package:reading_assistant/features/library/data/page_ocr_layout.dart';
+import 'package:reading_assistant/features/library/data/repeated_header_detector.dart';
 
+import '../library/footnote_real_geometry.dart';
+import '../library/footnote_test_support.dart';
 import 'test_doubles.dart';
 
 ImageProvider _image(XFile file) => ControlledImageProvider();
+
+OcrResult _multipleNotes() {
+  const body = 'Uzun bir gövde satırı farklı metinlerle burada devam ediyor.';
+  const notes = [
+    '1. Birinci notun açıklaması ve kaynak bilgisi',
+    'birinci notun devam satırı burada yer alıyor.',
+    '2. İkinci notun açıklaması ve kaynak bilgisi',
+    'ikinci notun devam satırı burada yer alıyor.',
+    '3. Üçüncü notun açıklaması ve kaynak bilgisi',
+    'üçüncü notun devam satırı burada yer alıyor.',
+  ];
+  final lines = <OcrLine>[
+    for (var i = 0; i < 6; i++)
+      OcrLine(
+        text: '$body $i',
+        blockIndex: 0,
+        left: 50,
+        top: 20 + i * 40,
+        right: 650,
+        bottom: 40 + i * 40,
+      ),
+    for (var i = 0; i < notes.length; i++)
+      OcrLine(
+        text: notes[i],
+        blockIndex: i ~/ 2 + 1,
+        left: 50,
+        top: 400 + i * 25,
+        right: 330,
+        bottom: 418 + i * 25,
+      ),
+  ];
+  return OcrResult(
+    lines.map((line) => line.text).join('\n'),
+    lines: lines,
+    imageWidth: 700,
+    imageHeight: 700,
+  );
+}
 
 void main() {
   late FakeTextRecognitionService ocr;
@@ -40,6 +86,247 @@ void main() {
     c.applyPick(candidate!);
     return c;
   }
+
+  test('separates multi-line notes only when lines are joined', () async {
+    final result = _multipleNotes();
+    ocr = FakeTextRecognitionService.withLayout((_) async => result);
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+    final text = c.textController.text;
+    final page = DocumentPage(
+      id: 1,
+      documentId: 1,
+      position: 0,
+      text: text,
+      ocrLayout: c.pageOcrLayoutFor(text),
+    );
+    final scan = scanPageFootnotes(page);
+    expect(scan.notes.map((note) => note.marker), ['1', '2', '3']);
+    expect(scan.notes.map((note) => note.lines.length), [2, 2, 2]);
+    for (var i = 1; i < scan.notes.length; i++) {
+      expect(
+        text.substring(
+          scan.notes[i - 1].lines.last.range.end,
+          scan.notes[i].lines.first.range.start,
+        ),
+        '\n\n',
+      );
+    }
+    final original = joinOcrResult(orderOcrResult(result));
+    var expected = original;
+    for (var i = scan.notes.length - 1; i > 0; i--) {
+      final previous = scan.notes[i - 1].lines.last.text;
+      final next = scan.notes[i].lines.first.text;
+      final end = original.indexOf(previous) + previous.length;
+      final start = original.indexOf(next);
+      expected = expected.replaceRange(end, start, '\n\n');
+    }
+    expect(text, expected, reason: 'only note separators change');
+    final firstStart = scan.notes.first.lines.first.range.start;
+    expect(text.substring(0, firstStart), original.substring(0, firstStart));
+    for (final note in scan.notes) {
+      for (final line in note.lines) {
+        expect(text.substring(line.range.start, line.range.end), line.text);
+      }
+    }
+    final analysis = analyzeRepeatedHeaders(pages: [page], savedDecisions: []);
+    final candidates = analysis.candidates.where(
+      (candidate) => candidate.decision.kind == 'footnote',
+    );
+    final decision = candidates.elementAt(1).decision;
+    final approved = analyzeRepeatedHeaders(
+      pages: [page],
+      savedDecisions: [
+        HeaderDecision(
+          key: decision.key,
+          kind: decision.kind,
+          label: decision.label,
+          excluded: true,
+        ),
+      ],
+    );
+    expect(
+      [
+        for (final span in approved.excludedRanges(page.id))
+          text.substring(span.start, span.end),
+      ],
+      [for (final line in scan.notes[1].lines) line.text],
+    );
+    c.setJoinLines(false, expectedRevision: c.revision);
+    expect(c.textController.text, orderOcrResult(result).text);
+    c.setJoinLines(true, expectedRevision: c.revision);
+    expect(c.textController.text, text);
+  });
+
+  test('preserves existing blank lines between detected notes', () async {
+    final fixture = _multipleNotes();
+    final result = OcrResult(
+      fixture.text
+          .replaceFirst('\n2. ', '\n\n2. ')
+          .replaceFirst('\n3. ', '\n\n3. '),
+      lines: fixture.lines,
+      imageWidth: fixture.imageWidth,
+      imageHeight: fixture.imageHeight,
+    );
+    ocr = FakeTextRecognitionService.withLayout((_) async => result);
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+    final text = c.textController.text;
+    expect(text, joinOcrResult(orderOcrResult(result)));
+    final scan = scanPageFootnotes(
+      DocumentPage(
+        id: 1,
+        documentId: 1,
+        position: 0,
+        text: text,
+        ocrLayout: c.pageOcrLayoutFor(text),
+      ),
+    );
+    expect(scan.notes, hasLength(3));
+    for (var i = 1; i < scan.notes.length; i++) {
+      expect(
+        text.substring(
+          scan.notes[i - 1].lines.last.range.end,
+          scan.notes[i].lines.first.range.start,
+        ),
+        '\n\n',
+      );
+    }
+    c.setJoinLines(false, expectedRevision: c.revision);
+    expect(c.textController.text, result.text);
+  });
+
+  test('does not alter a single note or body-sized numbered items', () async {
+    final replacements = bodySizeTexts(
+      10,
+      [23, 24, 25, 26],
+      bodyIndexes: [for (var i = 3; i < 23; i++) i],
+    );
+    for (final (number, lines, expectedNotes) in [
+      (1, realLines(1), 1),
+      (
+        10,
+        [
+          for (var i = 0; i < realFootnotePages[9].lines.length; i++)
+            fixtureLine(realFootnotePages[9].lines[i], text: replacements[i]),
+        ],
+        0,
+      ),
+    ]) {
+      final fixture = realFootnotePages[number - 1];
+      final result = OcrResult(
+        lines.map((line) => line.text).join('\n'),
+        lines: lines,
+        imageWidth: fixture.width,
+        imageHeight: fixture.height,
+      );
+      ocr = FakeTextRecognitionService.withLayout((_) async => result);
+      final c = await withImage();
+      addTearDown(c.dispose);
+      await c.extractText(expectedRevision: c.revision);
+      final ordered = orderOcrResult(result);
+      final text = c.textController.text;
+      expect(text, joinOcrResult(ordered), reason: 'fixture $number');
+      final scan = scanPageFootnotes(
+        DocumentPage(
+          id: 1,
+          documentId: 1,
+          position: 0,
+          text: text,
+          ocrLayout: c.pageOcrLayoutFor(text),
+        ),
+      );
+      expect(scan.notes, hasLength(expectedNotes));
+      c.setJoinLines(false, expectedRevision: c.revision);
+      expect(c.textController.text, ordered.text);
+    }
+  });
+
+  test('leaves uncertain note boundaries unchanged', () async {
+    final fixture = _multipleNotes();
+    final lines = [...fixture.lines];
+    final index = lines.indexWhere((line) => line.text.startsWith('2. '));
+    final note = lines[index];
+    lines[index] = OcrLine(
+      text: note.text,
+      blockIndex: note.blockIndex,
+      left: -1,
+      top: note.top,
+      right: note.right - note.left - 1,
+      bottom: note.bottom,
+    );
+    final result = OcrResult(
+      lines.map((line) => line.text).join('\n'),
+      lines: lines,
+      imageWidth: fixture.imageWidth,
+      imageHeight: fixture.imageHeight,
+    );
+    ocr = FakeTextRecognitionService.withLayout((_) async => result);
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+    final text = c.textController.text;
+    final scan = scanPageFootnotes(
+      DocumentPage(
+        id: 1,
+        documentId: 1,
+        position: 0,
+        text: text,
+        ocrLayout: c.pageOcrLayoutFor(text),
+      ),
+    );
+    expect(scan.unresolved, isNotEmpty);
+    expect(text, joinOcrResult(orderOcrResult(result)));
+  });
+
+  test('does not infer note boundaries without image dimensions', () async {
+    final fixture = _multipleNotes();
+    final result = OcrResult(fixture.text, lines: fixture.lines);
+    ocr = FakeTextRecognitionService.withLayout((_) async => result);
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+    expect(c.textController.text, joinOcrResult(orderOcrResult(result)));
+  });
+
+  test('separates adjacent notes on an existing real OCR fixture', () async {
+    final fixture = realFootnotePages[2];
+    final lines = realLines(3);
+    final result = OcrResult(
+      lines.map((line) => line.text).join('\n'),
+      lines: lines,
+      imageWidth: fixture.width,
+      imageHeight: fixture.height,
+    );
+    ocr = FakeTextRecognitionService.withLayout((_) async => result);
+    final c = await withImage();
+    addTearDown(c.dispose);
+    await c.extractText(expectedRevision: c.revision);
+    final text = c.textController.text;
+    final scan = scanPageFootnotes(
+      DocumentPage(
+        id: 1,
+        documentId: 1,
+        position: 0,
+        text: text,
+        ocrLayout: c.pageOcrLayoutFor(text),
+      ),
+    );
+    expect(scan.notes.map((note) => note.marker), ['6', '7', '8']);
+    for (var i = 1; i < scan.notes.length; i++) {
+      expect(
+        text.substring(
+          scan.notes[i - 1].lines.last.range.end,
+          scan.notes[i].lines.first.range.start,
+        ),
+        '\n\n',
+      );
+    }
+    c.setJoinLines(false, expectedRevision: c.revision);
+    expect(c.textController.text, orderOcrResult(result).text);
+  });
 
   test('pick, apply and remove reset everything tied to the image', () async {
     final c = await withImage();
