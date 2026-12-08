@@ -426,7 +426,7 @@ void main() {
 
   for (final saveFirst in [false, true]) {
     testWidgets(
-      'first ${saveFirst ? 'save' : 'page open'} reveals error after image layout',
+      '${saveFirst ? 'validation' : 'ordinary opening'} after image layout',
       (tester) async {
         tester.view.physicalSize = const Size(320, 560);
         tester.view.devicePixelRatio = 1;
@@ -474,7 +474,18 @@ void main() {
           tester.getSize(find.byType(ImagePreview)).height,
           greaterThan(500),
         );
-        expect(error.hitTestable(), findsOneWidget);
+        final scroll = tester
+            .widget<SingleChildScrollView>(
+              find.byKey(const ValueKey('content-scroll')),
+            )
+            .controller!;
+        if (saveFirst) {
+          expect(error.hitTestable(), findsOneWidget);
+          expect(scroll.offset, greaterThan(0));
+        } else {
+          expect(scroll.offset, 0);
+          expect(error, findsOneWidget);
+        }
         expect(tester.testTextInput.isVisible, isFalse);
       },
     );
@@ -507,7 +518,7 @@ void main() {
         speechService: FakeSpeechService(),
       ),
     );
-    await _open(tester, 0);
+    await _tap(tester, find.byKey(const ValueKey('save-batch')));
     final scroll = tester
         .widget<SingleChildScrollView>(
           find.byKey(const ValueKey('content-scroll')),
@@ -544,7 +555,7 @@ void main() {
         speechService: FakeSpeechService(),
       ),
     );
-    await _open(tester, 0);
+    await _tap(tester, find.byKey(const ValueKey('save-batch')));
     image.ready.completeError(StateError('image unavailable'));
     await tester.pumpAndSettle();
     expect(
@@ -555,6 +566,144 @@ void main() {
     );
     expect(tester.testTextInput.isVisible, isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('draft navigation and reopening never reuse validation scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final firstImage = _DelayedImage();
+    final secondImage = _DelayedImage();
+    final decoded = await tester.runAsync(() async {
+      final codec = await ui.instantiateImageCodec(firstImage.bytes);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      return frame.image;
+    });
+    addTearDown(decoded!.dispose);
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (file) =>
+            file.path == 'a' ? firstImage : secondImage,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('save-batch')),
+      200,
+    );
+    await _tap(tester, find.byKey(const ValueKey('save-batch')));
+    final error = find.text('Bu sayfanın metni boş. Metni çıkarın veya yazın.');
+    expect(error, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('next-draft-page')));
+    await tester.pumpAndSettle();
+    expect(find.text('2. sayfa'), findsOneWidget);
+    expect(error, findsOneWidget);
+    firstImage.ready.complete(decoded);
+    secondImage.ready.complete(decoded);
+    await tester.pumpAndSettle();
+    final secondScroll = tester
+        .widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('content-scroll')),
+        )
+        .controller!;
+    expect(secondScroll.offset, 0);
+    await tester.tap(find.byKey(const ValueKey('previous-draft-page')));
+    await tester.pumpAndSettle();
+    final firstScroll = tester
+        .widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('content-scroll')),
+        )
+        .controller!;
+    expect(find.text('1. sayfa'), findsOneWidget);
+    expect(error, findsOneWidget);
+    expect(firstScroll.offset, 0);
+  });
+
+  testWidgets('reopening a recognized draft does not replay OCR scrolling', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService(
+          (_) async => 'Metin',
+        ),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _tap(tester, find.text('Tüm sayfalardan metin çıkar'));
+    await _open(tester, 0);
+    final editor = tester.widget<ImageImportScreen>(
+      find.byType(ImageImportScreen),
+    );
+    final controller = editor.batchController!;
+    controller.setJoinLines(false, expectedRevision: controller.revision);
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('content-scroll')),
+        )
+        .controller!;
+    expect(scroll.offset, 0);
+  });
+
+  testWidgets('validation opens the first empty draft in its current order', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b'), XFile('c')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService(
+          (_) async => 'Metin',
+        ),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await tester.enterText(_field, 'Dolu');
+    await tester.pumpAndSettle();
+    await _back(tester);
+    await _tap(tester, _action(2, 'Yukarı'));
+    await _tap(tester, find.byKey(const ValueKey('save-batch')));
+    expect(find.text('2. sayfa'), findsOneWidget);
+    expect(
+      tester
+          .widget<ImageImportScreen>(find.byType(ImageImportScreen))
+          .batchController!
+          .selection!
+          .file
+          .path,
+      'c',
+    );
+    final error = find.text('Bu sayfanın metni boş. Metni çıkarın veya yazın.');
+    expect(error.hitTestable(), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await _back(tester);
+    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(find.text('Boş sayfalar: 2, 3. Metin ekleyin.'), findsOneWidget);
   });
 
   testWidgets('empty OCR notice follows the edited page text', (tester) async {

@@ -270,7 +270,7 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
     page.controller.dispose();
   }
 
-  Future<void> _open(_PageDraft page) async {
+  Future<void> _open(_PageDraft page, {bool scrollToValidation = false}) async {
     if (_busy) return;
     final preferences = ReadingPreferencesScope.maybeOf(context);
     var index = _pages.indexOf(page);
@@ -285,7 +285,11 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
                 batchController: current.controller,
                 batchPageNumber: index + 1,
                 batchPageCount: _pages.length,
-                onBatchPageChange: (delta) => updatePage(() => index += delta),
+                onBatchPageChange: (delta) => updatePage(() {
+                  scrollToValidation = false;
+                  index += delta;
+                }),
+                scrollToBatchValidation: scrollToValidation,
                 batchTextValidated:
                     _validationStarted ||
                     current.controller.textController.text.trim().isEmpty,
@@ -360,7 +364,7 @@ class _MultiPageScreenState extends State<MultiPageScreen> {
         _validationStarted = true;
         _error = null;
       });
-      await _open(empty.first);
+      await _open(empty.first, scrollToValidation: true);
       return;
     }
     final texts = _pages.map((p) => p.controller.textController.text).toList();

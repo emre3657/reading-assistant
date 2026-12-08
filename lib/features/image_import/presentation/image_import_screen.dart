@@ -60,6 +60,7 @@ class ImageImportScreen extends StatefulWidget {
     this.batchPageCount,
     this.onBatchPageChange,
     this.batchTextValidated = false,
+    this.scrollToBatchValidation = false,
     this.backupFileService = const BackupFileService(),
     this.createFromLibrary = false,
     this.initialCategory,
@@ -94,6 +95,7 @@ class ImageImportScreen extends StatefulWidget {
   final int? batchPageCount;
   final ValueChanged<int>? onBatchPageChange;
   final bool batchTextValidated;
+  final bool scrollToBatchValidation;
   final BackupFileService backupFileService;
 
   /// Creates a new document on a route pushed from the library and pops with
@@ -191,7 +193,10 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         );
     if (widget.batchController != null) {
       _manualEntry = true;
-      if (_batchEmptyTextError) _scheduleScrollToText();
+      _lastRecognitionId = _controller.recognitionId;
+      if (widget.scrollToBatchValidation && _batchEmptyTextError) {
+        _scheduleValidationScroll();
+      }
     }
     if (!_addingPage && !widget.returnText && widget.batchController == null) {
       unawaited(_controller.recoverLostImage());
@@ -403,6 +408,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
         action: () {
           if (!mounted || _controller.isBusy || _pageLocked) return;
           FocusManager.instance.primaryFocus?.unfocus();
+          _validationScrollPending = false;
+          _scrollToken++;
           widget.onBatchPageChange!(delta);
         },
       );
