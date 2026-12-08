@@ -67,6 +67,7 @@ Devam et, mevcut cümlenin başından okur. Okuma sırasında hız değiştirili
 - Başlık ve kategoriyi içerik menüsünden, sayfa metinlerinden bağımsız düzenleme.
 - Menüden “Kayıt seç” veya “Sayfa seç” ile ya da öğeye uzun basarak çoklu seçim; “Tümünü seç” ile seçimleri topluca değiştirme ve onayla atomik silme. Tekli silme seçenekleri de kullanılabilir.
 - Sayfa okuma ekranında önceki/sonraki düğmeleri veya sayfa göstergesine dokunup numara girerek kayıtlı sırada gezinme; geçişte okuma durdurulur ve yeni sayfa otomatik okunmaz. Düzenleme sırasında gezinme gizlenir; düzenlemeden vazgeçerken kaydedilmemiş değişiklikler için onay istenir.
+- Çoklu taslak ayrıntısında (düzenlenebilir metnin dışında) ve kayıtlı sayfa okuma ekranında sağa veya sola kaydırarak sayfa değiştirme.
 - Çok sayfalı içeriklerde “Görünüm ve sesli okuma” ayarlarındaki varsayılan kapalı “Sonraki sayfayı otomatik oku” anahtarı, sayfa doğal olarak bittiğinde sonraki sayfayı okur. Son veya boş sayfada okuma biter. Bekleyen geçiş Durdur, anahtarı kapatma veya arka plana geçme ile iptal edilir.
 - Sayfaları basılı tutup (veya tutamaçtan) sürükleyerek yeniden sıralama; yeni sıra tek SQLite transaction'ıyla kaydedilir, hatada önceki sıra korunur.
 - Ana ekrandaki “Yedekle ve geri yükle” menüsüyle belgeleri, kategorileri, sayfa sırasını, okuma konumlarını, ayraçları, genel tercihleri, mevcutsa OCR satır yerleşimini ve üst satır kararlarını yerel dosyaya yedekleme.

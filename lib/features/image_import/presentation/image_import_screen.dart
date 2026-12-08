@@ -17,6 +17,7 @@ import '../../listening/presentation/sentence_follow.dart';
 import '../../listening/services/speech_service.dart';
 
 import '../../library/presentation/library_screen.dart';
+import '../../library/presentation/page_swipe.dart';
 import '../../library/presentation/backup_screen.dart';
 import '../../library/presentation/save_document_dialog.dart';
 import '../../library/data/document_store.dart';
@@ -417,6 +418,23 @@ class _ImageImportScreenState extends State<ImageImportScreen>
     } finally {
       if (mounted) setState(() => _batchNavigationPending = false);
     }
+  }
+
+  bool _canStartBatchSwipe(Offset position) {
+    if (widget.batchController == null ||
+        (widget.batchPageCount ?? 0) <= 1 ||
+        _batchNavigationPending ||
+        _controller.isBusy ||
+        _pickerActive ||
+        _pageLocked ||
+        _listeningTransitioning) {
+      return false;
+    }
+    final editable = _followTextKey.currentContext?.findRenderObject();
+    if (editable is! RenderBox || !editable.attached) return true;
+    return !(editable.localToGlobal(Offset.zero) & editable.size).contains(
+      position,
+    );
   }
 
   Future<void> _selectImage({bool camera = false}) async {
@@ -1630,436 +1648,445 @@ class _ImageImportScreenState extends State<ImageImportScreen>
       ),
       body: AbsorbPointer(
         absorbing: _pageLocked || _pickingBatch,
-        child: SafeArea(
-          child: SentenceFollow(
-            key: _followKey,
-            listening: _listening,
-            preferences: _preferences!,
-            textController: controller.textController,
-            textKey: _followTextKey,
-            scrollController: _contentScrollController,
-            followTextSizeChanges: true,
-            child: NotificationListener<ScrollStartNotification>(
-              onNotification: (notification) {
-                if (notification.depth == 0 &&
-                    notification.dragDetails != null &&
-                    _validationScrollPending) {
-                  _validationScrollPending = false;
-                  _scrollToken++;
-                }
-                return false;
-              },
-              child: SingleChildScrollView(
-                key: const ValueKey('content-scroll'),
-                controller: _contentScrollController,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_addingPage) ...[
-                      Text(
-                        widget.pageDocumentTitle ?? '',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_pageError != null) ...[
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _pageError!,
-                          style: TextStyle(color: colorScheme.error),
+        child: PageSwipe(
+          pageIdentity: widget.batchController,
+          canStart: _canStartBatchSwipe,
+          onSwipe: (delta) => unawaited(_moveBatchPage(delta)),
+          child: SafeArea(
+            child: SentenceFollow(
+              key: _followKey,
+              listening: _listening,
+              preferences: _preferences!,
+              textController: controller.textController,
+              textKey: _followTextKey,
+              scrollController: _contentScrollController,
+              followTextSizeChanges: true,
+              child: NotificationListener<ScrollStartNotification>(
+                onNotification: (notification) {
+                  if (notification.depth == 0 &&
+                      notification.dragDetails != null &&
+                      _validationScrollPending) {
+                    _validationScrollPending = false;
+                    _scrollToken++;
+                  }
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  key: const ValueKey('content-scroll'),
+                  controller: _contentScrollController,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_addingPage) ...[
+                        Text(
+                          widget.pageDocumentTitle ?? '',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_pageSaving) ...[
-                      const LinearProgressIndicator(
-                        semanticsLabel: 'Sayfa kaydediliyor',
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (selection != null)
-                      ImagePreview(
-                        key: ValueKey(selection.id),
-                        image: selection.image,
-                        quarterTurns: controller.quarterTurns,
-                        onReady: () => _onPreviewReady(selection.id),
-                        onError: () {
-                          controller.onPreviewError(selection.id);
-                          if (_validationScrollPending) {
-                            _queueValidationScroll(_scrollToken);
-                          }
-                        },
-                      )
-                    else
-                      const _EmptyState(),
-                    if (errorMessage != null) ...[
-                      const SizedBox(height: 16),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          errorMessage,
-                          style: TextStyle(color: colorScheme.error),
-                        ),
-                      ),
-                    ],
-                    if (infoMessage != null) ...[
-                      const SizedBox(height: 16),
-                      Semantics(liveRegion: true, child: Text(infoMessage)),
-                    ],
-                    const SizedBox(height: 16),
-                    if (controller.isBusy || _pickerActive)
-                      Center(
-                        child: Column(
-                          children: [
-                            const CircularProgressIndicator(
-                              semanticsLabel: 'Yükleniyor',
-                            ),
-                            if (controller.isRecognizing) ...[
-                              const SizedBox(height: 8),
-                              const Text('Metin çıkarılıyor…'),
-                            ],
-                          ],
-                        ),
-                      )
-                    else ...[
-                      if (hasImage) ...[
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: listeningTransitioning || _pageLocked
-                                  ? null
-                                  : () => _afterListeningConfirmation(
-                                      title: 'Görsel kırpılsın mı?',
-                                      content: 'Kırpmaya geçmek için sesli okuma durdurulacak.',
-                                      action: _cropImage,
-                                    ),
-                              icon: const Icon(Icons.crop),
-                              label: const Text('Kırp'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: listeningTransitioning
-                                  ? null
-                                  : () => _afterListeningConfirmation(
-                                      title: 'Görsel sola döndürülsün mü?',
-                                      content: 'Görseli döndürmek için sesli okuma durdurulacak.',
-                                      action: () => controller.rotate(3),
-                                    ),
-                              icon: const Icon(Icons.rotate_left),
-                              label: const Text('Sola döndür'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: listeningTransitioning
-                                  ? null
-                                  : () => _afterListeningConfirmation(
-                                      title: 'Görsel sağa döndürülsün mü?',
-                                      content: 'Görseli döndürmek için sesli okuma durdurulacak.',
-                                      action: () => controller.rotate(1),
-                                    ),
-                              icon: const Icon(Icons.rotate_right),
-                              label: const Text('Sağa döndür'),
-                            ),
-                          ],
-                        ),
-                        if (controller.quarterTurns != 0) ...[
-                          const SizedBox(height: 8),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              'Görsel saat yönünde '
-                              '${controller.quarterTurns * 90}° döndürüldü. '
-                              'Metin çıkarma bu yönle yapılır.',
-                              textAlign: TextAlign.center,
-                            ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (_pageError != null) ...[
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _pageError!,
+                            style: TextStyle(color: colorScheme.error),
                           ),
-                        ],
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: listeningTransitioning
-                              ? null
-                              : () => _afterListeningConfirmation(
-                                  title: 'Metin çıkarılsın mı?',
-                                  content: 'Görselden metin çıkarmak için sesli okuma durdurulacak.',
-                                  action: _extractText,
-                                ),
-                          icon: const Icon(Icons.text_snippet),
-                          label: const Text('Metni çıkar'),
                         ),
-                        ...[
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
+                        const SizedBox(height: 12),
+                      ],
+                      if (_pageSaving) ...[
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Sayfa kaydediliyor',
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (selection != null)
+                        ImagePreview(
+                          key: ValueKey(selection.id),
+                          image: selection.image,
+                          quarterTurns: controller.quarterTurns,
+                          onReady: () => _onPreviewReady(selection.id),
+                          onError: () {
+                            controller.onPreviewError(selection.id);
+                            if (_validationScrollPending) {
+                              _queueValidationScroll(_scrollToken);
+                            }
+                          },
+                        )
+                      else
+                        const _EmptyState(),
+                      if (errorMessage != null) ...[
+                        const SizedBox(height: 16),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            errorMessage,
+                            style: TextStyle(color: colorScheme.error),
+                          ),
+                        ),
+                      ],
+                      if (infoMessage != null) ...[
+                        const SizedBox(height: 16),
+                        Semantics(liveRegion: true, child: Text(infoMessage)),
+                      ],
+                      const SizedBox(height: 16),
+                      if (controller.isBusy || _pickerActive)
+                        Center(
+                          child: Column(
+                            children: [
+                              const CircularProgressIndicator(
+                                semanticsLabel: 'Yükleniyor',
+                              ),
+                              if (controller.isRecognizing) ...[
+                                const SizedBox(height: 8),
+                                const Text('Metin çıkarılıyor…'),
+                              ],
+                            ],
+                          ),
+                        )
+                      else ...[
+                        if (hasImage) ...[
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: listeningTransitioning || _pageLocked
+                                    ? null
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Görsel kırpılsın mı?',
+                                        content: 'Kırpmaya geçmek için sesli okuma durdurulacak.',
+                                        action: _cropImage,
+                                      ),
+                                icon: const Icon(Icons.crop),
+                                label: const Text('Kırp'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: listeningTransitioning
+                                    ? null
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Görsel sola döndürülsün mü?',
+                                        content: 'Görseli döndürmek için sesli okuma durdurulacak.',
+                                        action: () => controller.rotate(3),
+                                      ),
+                                icon: const Icon(Icons.rotate_left),
+                                label: const Text('Sola döndür'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: listeningTransitioning
+                                    ? null
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Görsel sağa döndürülsün mü?',
+                                        content: 'Görseli döndürmek için sesli okuma durdurulacak.',
+                                        action: () => controller.rotate(1),
+                                      ),
+                                icon: const Icon(Icons.rotate_right),
+                                label: const Text('Sağa döndür'),
+                              ),
+                            ],
+                          ),
+                          if (controller.quarterTurns != 0) ...[
+                            const SizedBox(height: 8),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                'Görsel saat yönünde '
+                                '${controller.quarterTurns * 90}° döndürüldü. '
+                                'Metin çıkarma bu yönle yapılır.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
                             onPressed: listeningTransitioning
                                 ? null
                                 : () => _afterListeningConfirmation(
-                                    title: 'Görsel değiştirilsin mi?',
-                                    content: 'Görseli değiştirmek için sesli okuma durdurulacak.',
-                                    action: _selectImage,
+                                    title: 'Metin çıkarılsın mı?',
+                                    content: 'Görselden metin çıkarmak için sesli okuma durdurulacak.',
+                                    action: _extractText,
                                   ),
-                            icon: const Icon(Icons.photo_library),
-                            label: const Text('Görseli değiştir'),
+                            icon: const Icon(Icons.text_snippet),
+                            label: const Text('Metni çıkar'),
                           ),
-                          if (widget.batchController == null) ...[
+                          ...[
                             const SizedBox(height: 8),
                             OutlinedButton.icon(
                               onPressed: listeningTransitioning
                                   ? null
                                   : () => _afterListeningConfirmation(
-                                      title: 'Görsel kaldırılsın mı?',
-                                      content: 'Görseli kaldırmak için sesli okuma durdurulacak.',
-                                      action: _removeImage,
+                                      title: 'Görsel değiştirilsin mi?',
+                                      content: 'Görseli değiştirmek için sesli okuma durdurulacak.',
+                                      action: _selectImage,
                                     ),
-                              icon: const Icon(Icons.delete_outline),
-                              label: const Text('Görseli kaldır'),
+                              icon: const Icon(Icons.photo_library),
+                              label: const Text('Görseli değiştir'),
                             ),
+                            if (widget.batchController == null) ...[
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: listeningTransitioning
+                                    ? null
+                                    : () => _afterListeningConfirmation(
+                                        title: 'Görsel kaldırılsın mı?',
+                                        content: 'Görseli kaldırmak için sesli okuma durdurulacak.',
+                                        action: _removeImage,
+                                      ),
+                                icon: const Icon(Icons.delete_outline),
+                                label: const Text('Görseli kaldır'),
+                              ),
+                            ],
                           ],
-                        ],
-                      ] else
-                        FilledButton.icon(
-                          key: const ValueKey('pick-multiple'),
-                          onPressed: listeningTransitioning
-                              ? null
-                              : () => _afterListeningConfirmation(
-                                  title: 'Görsel seçilsin mi?',
-                                  content: 'Görsel seçmek için sesli okuma durdurulacak.',
-                                  action:
-                                      (widget.returnText ||
-                                          widget.batchController != null
-                                      ? () => _selectImage()
-                                      : _selectMultipleImages),
-                                ),
-                          icon: const Icon(Icons.photo_library),
-                          label: const Text('Galeriden görsel seç'),
-                        ),
-                      if (widget.batchController == null) ...[
-                        if (hasImage &&
-                            !widget.returnText &&
-                            (!_addingPage ||
-                                widget.onSavePages != null ||
-                                widget.onSavePagesWithLayouts != null)) ...[
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            key: const ValueKey('add-draft-pages'),
-                            onPressed: listeningTransitioning || _pickingBatch
+                        ] else
+                          FilledButton.icon(
+                            key: const ValueKey('pick-multiple'),
+                            onPressed: listeningTransitioning
                                 ? null
                                 : () => _afterListeningConfirmation(
-                                    title: 'Sayfa eklensin mi?',
-                                    content: 'Sayfa eklemek için sesli okuma durdurulacak.',
-                                    action: _addPages,
+                                    title: 'Görsel seçilsin mi?',
+                                    content: 'Görsel seçmek için sesli okuma durdurulacak.',
+                                    action:
+                                        (widget.returnText ||
+                                            widget.batchController != null
+                                        ? () => _selectImage()
+                                        : _selectMultipleImages),
                                   ),
-                            icon: const Icon(
-                              Icons.add_photo_alternate_outlined,
+                            icon: const Icon(Icons.photo_library),
+                            label: const Text('Galeriden görsel seç'),
+                          ),
+                        if (widget.batchController == null) ...[
+                          if (hasImage &&
+                              !widget.returnText &&
+                              (!_addingPage ||
+                                  widget.onSavePages != null ||
+                                  widget.onSavePagesWithLayouts != null)) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              key: const ValueKey('add-draft-pages'),
+                              onPressed: listeningTransitioning || _pickingBatch
+                                  ? null
+                                  : () => _afterListeningConfirmation(
+                                      title: 'Sayfa eklensin mi?',
+                                      content: 'Sayfa eklemek için sesli okuma durdurulacak.',
+                                      action: _addPages,
+                                    ),
+                              icon: const Icon(
+                                Icons.add_photo_alternate_outlined,
+                              ),
+                              label: const Text('Sayfa ekle'),
                             ),
-                            label: const Text('Sayfa ekle'),
+                          ],
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: listeningTransitioning
+                                ? null
+                                : () => _afterListeningConfirmation(
+                                    title: 'Fotoğraf çekilsin mi?',
+                                    content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
+                                    action: () => _selectImage(camera: true),
+                                  ),
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: const Text('Fotoğraf çek'),
+                          ),
+                        ],
+                        if (widget.batchController != null) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: listeningTransitioning
+                                ? null
+                                : () => _afterListeningConfirmation(
+                                    title: 'Fotoğraf çekilsin mi?',
+                                    content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
+                                    action: () => _selectImage(camera: true),
+                                  ),
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: const Text('Fotoğraf çek'),
                           ),
                         ],
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
-                          onPressed: listeningTransitioning
+                          key: const ValueKey('scan-document'),
+                          onPressed: listeningTransitioning || _pickingBatch
                               ? null
                               : () => _afterListeningConfirmation(
-                                  title: 'Fotoğraf çekilsin mi?',
-                                  content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
-                                  action: () => _selectImage(camera: true),
+                                  title: 'Belge taransın mı?',
+                                  content: 'Belge taramak için sesli okuma durdurulacak.',
+                                  action: _scanImages,
                                 ),
-                          icon: const Icon(Icons.camera_alt_outlined),
-                          label: const Text('Fotoğraf çek'),
+                          icon: const Icon(Icons.document_scanner_outlined),
+                          label: Text(
+                            hasImage
+                                ? 'Belge tarayarak değiştir'
+                                : 'Belge tara',
+                          ),
                         ),
                       ],
-                      if (widget.batchController != null) ...[
+                      if (!widget.returnText &&
+                          !hasImage &&
+                          !controller.hasRecognizedText &&
+                          !_manualEntry) ...[
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
-                          onPressed: listeningTransitioning
+                          key: const ValueKey('create-text'),
+                          onPressed: controller.isBusy || listeningActive
                               ? null
-                              : () => _afterListeningConfirmation(
-                                  title: 'Fotoğraf çekilsin mi?',
-                                  content: 'Fotoğraf çekmek için sesli okuma durdurulacak.',
-                                  action: () => _selectImage(camera: true),
-                                ),
-                          icon: const Icon(Icons.camera_alt_outlined),
-                          label: const Text('Fotoğraf çek'),
+                              : () {
+                                  setState(() => _manualEntry = true);
+                                  _scheduleScrollToText();
+                                },
+                          icon: const Icon(Icons.edit_note),
+                          label: const Text('Metin yaz veya yapıştır'),
                         ),
                       ],
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const ValueKey('scan-document'),
-                        onPressed: listeningTransitioning || _pickingBatch
-                            ? null
-                            : () => _afterListeningConfirmation(
-                                title: 'Belge taransın mı?',
-                                content: 'Belge taramak için sesli okuma durdurulacak.',
-                                action: _scanImages,
-                              ),
-                        icon: const Icon(Icons.document_scanner_outlined),
-                        label: Text(
-                          hasImage ? 'Belge tarayarak değiştir' : 'Belge tara',
-                        ),
-                      ),
-                    ],
-                    if (!widget.returnText &&
-                        !hasImage &&
-                        !controller.hasRecognizedText &&
-                        !_manualEntry) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const ValueKey('create-text'),
-                        onPressed: controller.isBusy || listeningActive
-                            ? null
-                            : () {
-                                setState(() => _manualEntry = true);
-                                _scheduleScrollToText();
-                              },
-                        icon: const Icon(Icons.edit_note),
-                        label: const Text('Metin yaz veya yapıştır'),
-                      ),
-                    ],
-                    if (hasImage) ...[
-                      const SizedBox(height: 24),
-                      SwitchListTile(
-                        key: _joinSectionKey,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Satırları birleştir'),
-                        subtitle: const Text(
-                          'Satırları birleştirir; paragraf ve başlık ayrımlarını '
-                          'tahmin eder.',
-                        ),
-                        value: controller.joinLines,
-                        onChanged:
-                            controller.isPicking || listeningTransitioning
-                            ? null
-                            : (value) => _afterListeningConfirmation(
-                                title: 'Satır ayarı değiştirilsin mi?',
-                                content: 'Satır ayarını değiştirmek için sesli okuma durdurulacak.',
-                                action: () => _setJoinLines(value),
-                              ),
-                      ),
-                    ],
-                    if (controller.hasRecognizedText || _manualEntry) ...[
-                      if (!hasImage) const SizedBox(height: 24),
-                      const SizedBox(height: 8),
-                      ListenableBuilder(
-                        listenable: controller.textController,
-                        builder: (context, _) => Wrap(
-                          key: hasImage ? null : _joinSectionKey,
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              _addingPage
-                                  ? 'Sayfa metni'
-                                  : controller.hasRecognizedText
-                                  ? 'Çıkarılan metin'
-                                  : 'Metin',
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            if (listeningActive) const _EditLockIcon(),
-                            if (controller.textController.text.isNotEmpty)
-                              TextButton(
-                                onPressed:
-                                    controller.isBusy ||
-                                        listeningTransitioning ||
-                                        _pageLocked
-                                    ? null
-                                    : () => _afterListeningConfirmation(
-                                        title: 'Metin temizlensin mi?',
-                                        content: 'Metni temizlemek için sesli okuma durdurulacak.',
-                                        action: _clearText,
-                                      ),
-                                child: const Text('Temizle'),
-                              ),
-                            if (_manualEntry &&
-                                !controller.hasRecognizedText &&
-                                widget.batchController == null)
-                              TextButton(
-                                onPressed:
-                                    controller.isBusy ||
-                                        listeningTransitioning ||
-                                        _pageLocked
-                                    ? null
-                                    : () => _afterListeningConfirmation(
-                                        title: 'Metin alanı kapatılsın mı?',
-                                        content: 'Metin alanını kapatmak için sesli okuma durdurulacak.',
-                                        action: () => _clearText(close: true),
-                                      ),
-                                child: const Text('Kapat'),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (_batchEmptyTextError || _pageTextError) ...[
-                        const SizedBox(height: 4),
-                        Semantics(
-                          key: _batchErrorKey,
-                          liveRegion: true,
-                          child: Text(
-                            _pageTextError ? 'Sayfa metni boş olamaz.' : 'Bu sayfanın metni boş. Metni çıkarın veya yazın.',
-                            style: TextStyle(color: colorScheme.error),
+                      if (hasImage) ...[
+                        const SizedBox(height: 24),
+                        SwitchListTile(
+                          key: _joinSectionKey,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Satırları birleştir'),
+                          subtitle: const Text(
+                            'Satırları birleştirir; paragraf ve başlık ayrımlarını '
+                            'tahmin eder.',
                           ),
+                          value: controller.joinLines,
+                          onChanged:
+                              controller.isPicking || listeningTransitioning
+                              ? null
+                              : (value) => _afterListeningConfirmation(
+                                  title: 'Satır ayarı değiştirilsin mi?',
+                                  content: 'Satır ayarını değiştirmek için sesli okuma durdurulacak.',
+                                  action: () => _setJoinLines(value),
+                                ),
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      ReadingPageSurface(
-                        view: _preferences!.pageView,
-                        child: Semantics(
-                          label: listeningActive
-                              ? 'Metin, düzenlemek için dokun'
-                              : (controller.hasRecognizedText
+                      if (controller.hasRecognizedText || _manualEntry) ...[
+                        if (!hasImage) const SizedBox(height: 24),
+                        const SizedBox(height: 8),
+                        ListenableBuilder(
+                          listenable: controller.textController,
+                          builder: (context, _) => Wrap(
+                            key: hasImage ? null : _joinSectionKey,
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                _addingPage
+                                    ? 'Sayfa metni'
+                                    : controller.hasRecognizedText
                                     ? 'Çıkarılan metin'
-                                    : 'Metin'),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onTap:
-                                listeningActive &&
-                                    !listeningTransitioning &&
-                                    !controller.isBusy
-                                ? _editText
-                                : null,
-                            child: KeyedSubtree(
-                              key: _followTextKey,
-                              child: TextField(
-                                key: ValueKey(
-                                  _addingPage ? 'new-page-text' : 'import-text',
-                                ),
-                                controller: controller.textController,
-                                focusNode: _textFocus,
-                                style: readingInputTextStyle(
-                                  context,
-                                  _preferences!.textSize,
-                                  _preferences!.lineSpacing,
-                                ),
-                                textAlign:
-                                    _preferences!.textAlignment.textAlign,
-                                readOnly:
-                                    controller.isRecognizing ||
-                                    listeningActive ||
-                                    _pageLocked,
-                                canRequestFocus: !listeningActive,
-                                enableInteractiveSelection: !listeningActive,
-                                // While locked, the parent handles taps.
-                                ignorePointers: listeningActive,
-                                minLines: 6,
-                                maxLines: null,
-                                keyboardType: TextInputType.multiline,
-                                textInputAction: TextInputAction.newline,
-                                decoration: InputDecoration(
-                                  hintText: controller.hasRecognizedText
+                                    : 'Metin',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              if (listeningActive) const _EditLockIcon(),
+                              if (controller.textController.text.isNotEmpty)
+                                TextButton(
+                                  onPressed:
+                                      controller.isBusy ||
+                                          listeningTransitioning ||
+                                          _pageLocked
                                       ? null
-                                      : 'Metnini yaz veya buraya yapıştır.',
-                                  alignLabelWithHint: true,
-                                  border: const OutlineInputBorder(),
+                                      : () => _afterListeningConfirmation(
+                                          title: 'Metin temizlensin mi?',
+                                          content: 'Metni temizlemek için sesli okuma durdurulacak.',
+                                          action: _clearText,
+                                        ),
+                                  child: const Text('Temizle'),
+                                ),
+                              if (_manualEntry &&
+                                  !controller.hasRecognizedText &&
+                                  widget.batchController == null)
+                                TextButton(
+                                  onPressed:
+                                      controller.isBusy ||
+                                          listeningTransitioning ||
+                                          _pageLocked
+                                      ? null
+                                      : () => _afterListeningConfirmation(
+                                          title: 'Metin alanı kapatılsın mı?',
+                                          content: 'Metin alanını kapatmak için sesli okuma durdurulacak.',
+                                          action: () => _clearText(close: true),
+                                        ),
+                                  child: const Text('Kapat'),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (_batchEmptyTextError || _pageTextError) ...[
+                          const SizedBox(height: 4),
+                          Semantics(
+                            key: _batchErrorKey,
+                            liveRegion: true,
+                            child: Text(
+                              _pageTextError ? 'Sayfa metni boş olamaz.' : 'Bu sayfanın metni boş. Metni çıkarın veya yazın.',
+                              style: TextStyle(color: colorScheme.error),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        ReadingPageSurface(
+                          view: _preferences!.pageView,
+                          child: Semantics(
+                            label: listeningActive
+                                ? 'Metin, düzenlemek için dokun'
+                                : (controller.hasRecognizedText
+                                      ? 'Çıkarılan metin'
+                                      : 'Metin'),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap:
+                                  listeningActive &&
+                                      !listeningTransitioning &&
+                                      !controller.isBusy
+                                  ? _editText
+                                  : null,
+                              child: KeyedSubtree(
+                                key: _followTextKey,
+                                child: TextField(
+                                  key: ValueKey(
+                                    _addingPage
+                                        ? 'new-page-text'
+                                        : 'import-text',
+                                  ),
+                                  controller: controller.textController,
+                                  focusNode: _textFocus,
+                                  style: readingInputTextStyle(
+                                    context,
+                                    _preferences!.textSize,
+                                    _preferences!.lineSpacing,
+                                  ),
+                                  textAlign:
+                                      _preferences!.textAlignment.textAlign,
+                                  readOnly:
+                                      controller.isRecognizing ||
+                                      listeningActive ||
+                                      _pageLocked,
+                                  canRequestFocus: !listeningActive,
+                                  enableInteractiveSelection: !listeningActive,
+                                  // While locked, the parent handles taps.
+                                  ignorePointers: listeningActive,
+                                  minLines: 6,
+                                  maxLines: null,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  decoration: InputDecoration(
+                                    hintText: controller.hasRecognizedText
+                                        ? null
+                                        : 'Metnini yaz veya buraya yapıştır.',
+                                    alignLabelWithHint: true,
+                                    border: const OutlineInputBorder(),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

@@ -70,6 +70,35 @@ Future<void> _openGuide(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('guide explains swipes in draft and saved-page sections', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: GuideScreen()));
+    await tester.pumpAndSettle();
+    final swipeText = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          (widget.textSpan?.toPlainText().contains(
+                'Sayfalar arasında sağa veya sola kaydırarak da gezinebilirsin.',
+              ) ??
+              false),
+    );
+    await tester.tap(find.text('Çoklu taslaklar ve sayfalar'));
+    await tester.pumpAndSettle();
+    expect(swipeText, findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Kaydetme ve kayıtlar'), 250);
+    await tester.tap(find.text('Kaydetme ve kayıtlar'));
+    await tester.pumpAndSettle();
+    final savedSection = find.ancestor(
+      of: find.text('Kaydetme ve kayıtlar'),
+      matching: find.byType(ExpansionTile),
+    );
+    expect(
+      find.descendant(of: savedSection, matching: swipeText),
+      findsOneWidget,
+    );
+  });
+
   test(
     'new installation marker is local, absent on old installation',
     () async {

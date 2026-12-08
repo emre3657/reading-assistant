@@ -156,6 +156,194 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('draft swipes navigate in order without scrolling empty drafts', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b'), XFile('c')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    final start = tester.getCenter(find.byType(ImagePreview));
+    Future<void> swipe(Offset offset) async {
+      await tester.dragFrom(start, offset);
+      await tester.pumpAndSettle();
+    }
+
+    await swipe(const Offset(140, 0));
+    expect(find.text('1 / 3'), findsOneWidget);
+    await swipe(const Offset(-30, 0));
+    await swipe(const Offset(-35, -120));
+    expect(find.text('1 / 3'), findsOneWidget);
+    await swipe(const Offset(-140, 0));
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(
+      find.text('Bu sayfanın metni boş. Metni çıkarın veya yazın.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<SingleChildScrollView>(
+            find.byKey(const ValueKey('content-scroll')),
+          )
+          .controller!
+          .offset,
+      0,
+    );
+    await swipe(const Offset(140, 0));
+    expect(find.text('1 / 3'), findsOneWidget);
+    await swipe(const Offset(-140, 0));
+    await swipe(const Offset(-140, 0));
+    await swipe(const Offset(-140, 0));
+    expect(find.text('3 / 3'), findsOneWidget);
+  });
+
+  testWidgets('draft swipes respect the OCR lock', (tester) async {
+    final gate = Completer<String>();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) => gate.future),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await tester.ensureVisible(find.text('Metni çıkar'));
+    await tester.tap(find.text('Metni çıkar'));
+    await tester.pump();
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pump();
+    expect(find.text('1 / 2'), findsOneWidget);
+    gate.complete('Metin');
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('draft swipes do not navigate with one page', (tester) async {
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 1'), findsOneWidget);
+    expect(
+      find.text('Bu sayfanın metni boş. Metni çıkarın veya yazın.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('draft swipe uses the existing speech confirmation', (
+    tester,
+  ) async {
+    final speech = FakeSpeechService();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: speech,
+      ),
+    );
+    await _open(tester, 0);
+    await tester.enterText(_field, 'Dinlenen metin.');
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(ImagePreview));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa değiştirilsin mi?'), findsOneWidget);
+    await _tap(tester, find.text('Vazgeç'));
+    expect(speech.isSpeaking, isTrue);
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Durdur ve devam et'));
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(speech.isSpeaking, isFalse);
+    expect(speech.spoken, hasLength(1));
+  });
+
+  testWidgets('draft text selection drag does not change page', (tester) async {
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: FakeSpeechService(),
+      ),
+    );
+    await _open(tester, 0);
+    await tester.enterText(_field, 'Düzenlenen ve seçilen uzun metin.');
+    await tester.pumpAndSettle();
+    await tester.drag(_field, const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(tester.widget<TextField>(_field).controller!.text, contains('uzun'));
+  });
+
+  testWidgets('repeated draft swipes during speech stop change only one page', (
+    tester,
+  ) async {
+    final speech = FakeSpeechService();
+    await _show(
+      tester,
+      MultiPageScreen(
+        files: [XFile('a'), XFile('b'), XFile('c')],
+        pickerService: FakeImagePickerService(),
+        textRecognitionService: FakeTextRecognitionService((_) async => ''),
+        rotationService: FakeImageRotationService(),
+        previewImageBuilder: (_) => _image,
+        speechService: speech,
+      ),
+    );
+    await _open(tester, 0);
+    await tester.enterText(_field, 'Dinlenen metin.');
+    await tester.pumpAndSettle();
+    await tapReadingControl(tester, 'Sesli oku');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(ImagePreview));
+    await tester.pumpAndSettle();
+    final gate = speech.transitionStopGate = Completer<void>();
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Durdur ve devam et'));
+    await tester.pump();
+    await tester.drag(find.byType(ImagePreview), const Offset(-140, 0));
+    await tester.pump();
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(speech.stopCalls, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(speech.spoken, hasLength(1));
+  });
+
   testWidgets('draft navigation keeps each controller and returns to list', (
     tester,
   ) async {

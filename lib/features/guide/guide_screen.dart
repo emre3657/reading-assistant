@@ -196,6 +196,13 @@ class GuideScreen extends StatelessWidget {
           TextSpan(text: ' ile henüz metin çıkarılmamış boş taslakları işle.'),
         ],
         [TextSpan(text: 'Bir taslağı açıp önceki ve sonraki sayfaya geç.')],
+        [
+          TextSpan(
+            text:
+                'Sayfalar arasında sağa veya sola kaydırarak da gezinebilirsin. '
+                'Düzenlenebilir metnin dışından kaydır.',
+          ),
+        ],
       ],
       'Bir oturumda en fazla 20 görsel eklenir.',
     ),
@@ -280,6 +287,13 @@ class GuideScreen extends StatelessWidget {
           TextSpan(text: ' oluştur veya içerikte '),
           TextSpan(text: 'Sayfa ekle', style: _bold),
           TextSpan(text: ' ile sayfa ekle.'),
+        ],
+        [
+          TextSpan(
+            text:
+                'Kayıtlı sayfada önceki ve sonraki sayfa düğmelerini kullan. '
+                'Sayfalar arasında sağa veya sola kaydırarak da gezinebilirsin.',
+          ),
         ],
       ],
       null,

@@ -26,6 +26,7 @@ import '../data/reading_position.dart';
 import '../data/repeated_header_detector.dart';
 import '../data/saved_document.dart';
 import 'page_navigation_bar.dart';
+import 'page_swipe.dart';
 import 'go_to_page_dialog.dart';
 import 'header_decision_dialog.dart';
 
@@ -2019,204 +2020,188 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
             ),
         ],
       ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final size = constraints.biggest;
-            if (_readerSize != size) {
-              _readerSize = size;
-              _scheduleAnchorUpdate();
-            }
-            return Stack(
-              key: _readerBodyKey,
-              children: [
-                Positioned.fill(
-                  top: _bookmark == null ? 0 : 48,
-                  child: ReadingPageTransition(
-                    animation: _pageAnimation,
-                    effect: _pageEffect,
-                    forward: _pageForward,
-                    previous: _previousPage,
-                    snapshot: _pageSnapshot,
-                    paperColor: readingPagePaperColor(
-                      context,
-                      _preferences!.pageView,
-                    ),
-                    child: RepaintBoundary(
-                      key: _pageCaptureKey,
-                      child: ColoredBox(
-                        color: Theme.of(context).scaffoldBackgroundColor,
-                        child: SentenceFollow(
-                          key: _followKey,
-                          listening: _listening,
-                          preferences: _preferences!,
-                          textController: _readController,
-                          textKey: _followTextKey,
-                          scrollController: _scrollController,
-                          followTextSizeChanges: true,
-                          child: NotificationListener<ScrollNotification>(
-                            onNotification: (notification) {
-                              if (notification is UserScrollNotification &&
-                                  notification.direction !=
-                                      ScrollDirection.idle) {
-                                _dismissSentenceSelection();
-                              }
-                              return false;
-                            },
-                            child: SingleChildScrollView(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (_pageLoadError) ...[
-                                    Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        'Sayfalar yüklenemedi. Tekrar deneyebilirsin.',
-                                        style: TextStyle(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .error,
-                                        ),
-                                      ),
-                                    ),
-                                    Align(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      child: TextButton(
-                                        onPressed: _pagesLoading
-                                            ? null
-                                            : _loadPages,
+      body: PageSwipe(
+        pageIdentity: _pageId,
+        canStart: (_) =>
+            !_editing &&
+            !_readerHasSelection &&
+            _hasPageNavigation &&
+            _pages!.length > 1 &&
+            !_bookmarkBusy &&
+            !_transitioning &&
+            !_saving &&
+            !_exitInProgress &&
+            _listening.status != ListeningStatus.stopping,
+        canComplete: () => !_editing && !_readerHasSelection,
+        onSwipe: (delta) {
+          final index = _pageIndex;
+          final pages = _pages;
+          if (pages == null ||
+              index < 0 ||
+              index + delta < 0 ||
+              index + delta >= pages.length) {
+            return;
+          }
+          unawaited(_navigate(delta: delta));
+        },
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              if (_readerSize != size) {
+                _readerSize = size;
+                _scheduleAnchorUpdate();
+              }
+              return Stack(
+                key: _readerBodyKey,
+                children: [
+                  Positioned.fill(
+                    top: _bookmark == null ? 0 : 48,
+                    child: ReadingPageTransition(
+                      animation: _pageAnimation,
+                      effect: _pageEffect,
+                      forward: _pageForward,
+                      previous: _previousPage,
+                      snapshot: _pageSnapshot,
+                      paperColor: readingPagePaperColor(
+                        context,
+                        _preferences!.pageView,
+                      ),
+                      child: RepaintBoundary(
+                        key: _pageCaptureKey,
+                        child: ColoredBox(
+                          color: Theme.of(context).scaffoldBackgroundColor,
+                          child: SentenceFollow(
+                            key: _followKey,
+                            listening: _listening,
+                            preferences: _preferences!,
+                            textController: _readController,
+                            textKey: _followTextKey,
+                            scrollController: _scrollController,
+                            followTextSizeChanges: true,
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (notification is UserScrollNotification &&
+                                    notification.direction !=
+                                        ScrollDirection.idle) {
+                                  _dismissSentenceSelection();
+                                }
+                                return false;
+                              },
+                              child: SingleChildScrollView(
+                                controller: _scrollController,
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (_pageLoadError) ...[
+                                      Semantics(
+                                        liveRegion: true,
                                         child: Text(
-                                          _pagesLoading
-                                              ? 'Yükleniyor…'
-                                              : 'Tekrar dene',
+                                          'Sayfalar yüklenemedi. Tekrar deneyebilirsin.',
+                                          style: TextStyle(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .error,
+                                          ),
                                         ),
                                       ),
+                                      Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: TextButton(
+                                          onPressed: _pagesLoading
+                                              ? null
+                                              : _loadPages,
+                                          child: Text(
+                                            _pagesLoading
+                                                ? 'Yükleniyor…'
+                                                : 'Tekrar dene',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                    ],
+                                    if (_resumeHighlightVisible) ...[
+                                      const Text(
+                                        'Kaldığın yer işaretlendi. Dinlemek için '
+                                        'Sesli oku düğmesine bas.',
+                                      ),
+                                      const SizedBox(height: 8),
+                                    ],
+                                    Text(
+                                      _pageNumber == null
+                                          ? document.category.label
+                                          : '${document.category.label} · Sayfa $_pageNumber',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge,
                                     ),
                                     const SizedBox(height: 8),
-                                  ],
-                                  if (_resumeHighlightVisible) ...[
-                                    const Text(
-                                      'Kaldığın yer işaretlendi. Dinlemek için '
-                                      'Sesli oku düğmesine bas.',
-                                    ),
-                                    const SizedBox(height: 8),
-                                  ],
-                                  Text(
-                                    _pageNumber == null
-                                        ? document.category.label
-                                        : '${document.category.label} · Sayfa $_pageNumber',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  ReadingPageSurface(
-                                    view: _preferences!.pageView,
-                                    child: KeyedSubtree(
-                                      key: _followTextKey,
-                                      child: TapRegion(
-                                        groupId: _sentenceTapGroup,
-                                        onTapOutside: (_) =>
-                                            _dismissSentenceSelection(),
-                                        child: Listener(
-                                          onPointerDown: _onTextPointerDown,
-                                          onPointerMove: _onTextPointerMove,
-                                          onPointerUp: _onTextPointerUp,
-                                          onPointerCancel: _onTextPointerCancel,
-                                          child: TextField(
-                                            key: const ValueKey(
-                                              'saved-reading-text',
-                                            ),
-                                            controller: _readController,
-                                            readOnly: true,
-                                            showCursor: false,
-                                            maxLines: null,
-                                            decoration:
-                                                const InputDecoration.collapsed(
-                                                  hintText: '',
-                                                ),
-                                            textAlign: _preferences!
-                                                .textAlignment
-                                                .textAlign,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyLarge
-                                                ?.copyWith(
-                                                  color:
-                                                      _preferences!.pageView ==
-                                                          ReadingPageView.book
-                                                      ? ReadingColors.of(
-                                                          context,
-                                                        ).bookText
-                                                      : null,
-                                                  fontSize:
-                                                      (Theme.of(context)
-                                                              .textTheme
-                                                              .bodyLarge
-                                                              ?.fontSize ??
-                                                          16) *
-                                                      _preferences!
-                                                          .textSize
-                                                          .multiplier,
-                                                  height: readingLineHeight(
-                                                    Theme.of(context)
-                                                        .textTheme
-                                                        .bodyLarge,
-                                                    _preferences!.lineSpacing,
+                                    ReadingPageSurface(
+                                      view: _preferences!.pageView,
+                                      child: KeyedSubtree(
+                                        key: _followTextKey,
+                                        child: TapRegion(
+                                          groupId: _sentenceTapGroup,
+                                          onTapOutside: (_) =>
+                                              _dismissSentenceSelection(),
+                                          child: Listener(
+                                            onPointerDown: _onTextPointerDown,
+                                            onPointerMove: _onTextPointerMove,
+                                            onPointerUp: _onTextPointerUp,
+                                            onPointerCancel:
+                                                _onTextPointerCancel,
+                                            child: TextField(
+                                              key: const ValueKey(
+                                                'saved-reading-text',
+                                              ),
+                                              controller: _readController,
+                                              readOnly: true,
+                                              showCursor: false,
+                                              maxLines: null,
+                                              decoration:
+                                                  const InputDecoration.collapsed(
+                                                    hintText: '',
                                                   ),
-                                                ),
+                                              textAlign: _preferences!
+                                                  .textAlignment
+                                                  .textAlign,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyLarge
+                                                  ?.copyWith(
+                                                    color:
+                                                        _preferences!
+                                                                .pageView ==
+                                                            ReadingPageView.book
+                                                        ? ReadingColors.of(
+                                                            context,
+                                                          ).bookText
+                                                        : null,
+                                                    fontSize:
+                                                        (Theme.of(context)
+                                                                .textTheme
+                                                                .bodyLarge
+                                                                ?.fontSize ??
+                                                            16) *
+                                                        _preferences!
+                                                            .textSize
+                                                            .multiplier,
+                                                    height: readingLineHeight(
+                                                      Theme.of(context)
+                                                          .textTheme
+                                                          .bodyLarge,
+                                                      _preferences!.lineSpacing,
+                                                    ),
+                                                  ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (_showVisualBookmark)
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: ClipRect(
-                      child: SlideTransition(
-                        position: _bookmarkOffset,
-                        child: SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Semantics(
-                            label: 'İşaretlediğin yere git',
-                            button: true,
-                            enabled: !_bookmarkRetracting && !_bookmarkBusy,
-                            onTap: _bookmarkRetracting || _bookmarkBusy
-                                ? null
-                                : () => unawaited(_goToBookmark()),
-                            child: ExcludeSemantics(
-                              child: IconButton(
-                                key: const ValueKey('visual-bookmark'),
-                                tooltip: 'İşaretlediğin yere git',
-                                padding: EdgeInsets.zero,
-                                onPressed: _bookmarkRetracting || _bookmarkBusy
-                                    ? null
-                                    : () => unawaited(_goToBookmark()),
-                                icon: SizedBox(
-                                  width: 32,
-                                  height: 40,
-                                  child: BookmarkArtwork(
-                                    shape: _preferences!.bookmarkShape,
-                                    color: _preferences!.bookmarkColor
-                                        .forBrightness(
-                                          Theme.of(context).brightness,
-                                        ),
-                                  ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -2225,40 +2210,85 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
                       ),
                     ),
                   ),
-                if (_selectedLine case final line?)
-                  CustomSingleChildLayout(
-                    delegate: _SentenceBubbleLayout(line),
-                    child: TapRegion(
-                      groupId: _sentenceTapGroup,
-                      child: Material(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHigh,
-                        elevation: 4,
-                        borderRadius: BorderRadius.circular(12),
-                        child: TextButton.icon(
-                          key: const ValueKey('read-from-sentence'),
-                          onPressed:
-                              !_bookmarkBusy &&
-                                  (!_transitioning || _autoPending) &&
-                                  !_saving &&
-                                  !_exitInProgress &&
-                                  (_preferences?.ready ?? false) &&
-                                  (!listeningActive || _listening.canStop)
-                              ? _readFromSelection
-                              : null,
-                          icon: const Icon(Icons.play_arrow),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(0, 48),
+                  if (_showVisualBookmark)
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: ClipRect(
+                        child: SlideTransition(
+                          position: _bookmarkOffset,
+                          child: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: Semantics(
+                              label: 'İşaretlediğin yere git',
+                              button: true,
+                              enabled: !_bookmarkRetracting && !_bookmarkBusy,
+                              onTap: _bookmarkRetracting || _bookmarkBusy
+                                  ? null
+                                  : () => unawaited(_goToBookmark()),
+                              child: ExcludeSemantics(
+                                child: IconButton(
+                                  key: const ValueKey('visual-bookmark'),
+                                  tooltip: 'İşaretlediğin yere git',
+                                  padding: EdgeInsets.zero,
+                                  onPressed:
+                                      _bookmarkRetracting || _bookmarkBusy
+                                      ? null
+                                      : () => unawaited(_goToBookmark()),
+                                  icon: SizedBox(
+                                    width: 32,
+                                    height: 40,
+                                    child: BookmarkArtwork(
+                                      shape: _preferences!.bookmarkShape,
+                                      color: _preferences!.bookmarkColor
+                                          .forBrightness(
+                                            Theme.of(context).brightness,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          label: const Text('Buradan oku'),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            );
-          },
+                  if (_selectedLine case final line?)
+                    CustomSingleChildLayout(
+                      delegate: _SentenceBubbleLayout(line),
+                      child: TapRegion(
+                        groupId: _sentenceTapGroup,
+                        child: Material(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHigh,
+                          elevation: 4,
+                          borderRadius: BorderRadius.circular(12),
+                          child: TextButton.icon(
+                            key: const ValueKey('read-from-sentence'),
+                            onPressed:
+                                !_bookmarkBusy &&
+                                    (!_transitioning || _autoPending) &&
+                                    !_saving &&
+                                    !_exitInProgress &&
+                                    (_preferences?.ready ?? false) &&
+                                    (!listeningActive || _listening.canStop)
+                                ? _readFromSelection
+                                : null,
+                            icon: const Icon(Icons.play_arrow),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                            ),
+                            label: const Text('Buradan oku'),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
       bottomNavigationBar: _buildBottomBar(document, listeningActive),

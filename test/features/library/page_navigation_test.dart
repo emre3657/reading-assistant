@@ -156,6 +156,152 @@ Future<void> _goToPage(WidgetTester tester, String number) async {
 }
 
 void main() {
+  testWidgets('reader swipes navigate in order and respect boundaries', (
+    tester,
+  ) async {
+    final store = _Store(_threePages());
+    await _show(tester, store, FakeSpeechService());
+    final field = find.byKey(const ValueKey('saved-reading-text'));
+    Future<void> swipe(Offset offset) async {
+      await tester.drag(field, offset);
+      await tester.pumpAndSettle();
+    }
+
+    await swipe(const Offset(140, 0));
+    await swipe(const Offset(-25, 0));
+    await swipe(const Offset(-30, -120));
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+    await swipe(const Offset(-140, 0));
+    expect(find.text('Sayfa 2 / 3'), findsOneWidget);
+    await swipe(const Offset(140, 0));
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+    await swipe(const Offset(-140, 0));
+    await swipe(const Offset(-140, 0));
+    await swipe(const Offset(-140, 0));
+    expect(find.text('Sayfa 3 / 3'), findsOneWidget);
+  });
+
+  testWidgets('reader swipe has no effect on a single page', (tester) async {
+    final store = _Store([_page(1, 0, 'Tek sayfa.')]);
+    final speech = FakeSpeechService();
+    await _show(tester, store, speech);
+    await _tap(tester, _button('Sesli oku'));
+    final calls = store.pagesCalls;
+    await tester.drag(
+      find.byKey(const ValueKey('saved-reading-text')),
+      const Offset(-140, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 1 / 1'), findsOneWidget);
+    expect(store.pagesCalls, calls);
+    expect(speech.stopCalls, 0);
+    expect(speech.isSpeaking, isTrue);
+  });
+
+  testWidgets('reader swipe stops speech and locks repeated navigation', (
+    tester,
+  ) async {
+    final store = _Store(_threePages());
+    final speech = FakeSpeechService();
+    await _show(tester, store, speech);
+    await _tap(tester, _button('Sesli oku'));
+    store.pagesGate = Completer<void>();
+    final calls = store.pagesCalls;
+    final field = find.byKey(const ValueKey('saved-reading-text'));
+    await tester.drag(field, const Offset(-140, 0));
+    await tester.pump();
+    await tester.drag(field, const Offset(-140, 0));
+    await tester.pump();
+    expect(store.pagesCalls, calls + 1);
+    expect(speech.stopCalls, 1);
+    store.pagesGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 2 / 3'), findsOneWidget);
+    expect(speech.isSpeaking, isFalse);
+    expect(speech.spoken, hasLength(1));
+  });
+
+  testWidgets('reader long-press selection is not a swipe', (tester) async {
+    await _show(tester, _Store(_threePages()), FakeSpeechService());
+    final field = find.byKey(const ValueKey('saved-reading-text'));
+    final gesture = await tester.startGesture(tester.getCenter(field));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(-140, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(field).controller!.selection.isCollapsed,
+      isFalse,
+    );
+  });
+
+  testWidgets('reader text selection remains usable during a horizontal drag', (
+    tester,
+  ) async {
+    await _show(tester, _Store(_threePages()), FakeSpeechService());
+    final field = find.byKey(const ValueKey('saved-reading-text'));
+    await tester.longPressAt(tester.getTopLeft(field) + const Offset(10, 8));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(field).controller!.selection.isCollapsed,
+      isFalse,
+    );
+    await tester.drag(field, const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+  });
+
+  testWidgets('reader swipe cannot bypass a failed speech stop', (
+    tester,
+  ) async {
+    final speech = FakeSpeechService(stopError: StateError('stop'));
+    await _show(tester, _Store(_threePages()), speech);
+    await _tap(tester, _button('Sesli oku'));
+    await tester.drag(
+      find.byKey(const ValueKey('saved-reading-text')),
+      const Offset(-140, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('reader ignores multi-touch page gestures', (tester) async {
+    final store = _Store(_threePages());
+    await _show(tester, store, FakeSpeechService());
+    final center = tester.getCenter(
+      find.byKey(const ValueKey('saved-reading-text')),
+    );
+    final first = await tester.startGesture(center, pointer: 1);
+    final second = await tester.startGesture(
+      center + const Offset(10, 0),
+      pointer: 2,
+    );
+    await first.moveBy(const Offset(-140, 0));
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 1 / 3'), findsOneWidget);
+  });
+
+  testWidgets('a swipe begun on the previous page cannot move the new page', (
+    tester,
+  ) async {
+    final store = _Store(_threePages());
+    await _show(tester, store, FakeSpeechService());
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('saved-reading-text'))),
+      pointer: 50,
+    );
+    await gesture.moveBy(const Offset(-140, 0));
+    await _tap(tester, _next);
+    expect(find.text('Sayfa 2 / 3'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Sayfa 2 / 3'), findsOneWidget);
+  });
+
   testWidgets(
     'initial page load error is visible and retry restores navigation',
     (tester) async {
@@ -692,6 +838,22 @@ void main() {
       await tester.enterText(_textField, 'Taslak metin.');
       await tester.pump();
     }
+
+    testWidgets('horizontal drag while editing does not navigate', (
+      tester,
+    ) async {
+      final store = _Store(_threePages());
+      await edit(tester, store);
+      final calls = store.pagesCalls;
+      await tester.drag(_textField, const Offset(-140, 0));
+      await tester.pumpAndSettle();
+      expect(store.pagesCalls, calls);
+      expect(
+        tester.widget<TextFormField>(_textField).controller!.text,
+        'Taslak metin.',
+      );
+      expectNavigationHidden();
+    });
 
     testWidgets('cancel unchanged restores the navigation bar', (tester) async {
       final store = _Store(_threePages());
