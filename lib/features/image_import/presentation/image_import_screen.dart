@@ -1517,7 +1517,7 @@ class _ImageImportScreenState extends State<ImageImportScreen>
               )
             : Text(
                 widget.batchController != null
-                    ? '${widget.batchPageNumber}. sayfa'
+                    ? 'Sayfa taslağı'
                     : _addingPage
                     ? 'Sayfa ekle'
                     : 'Metin Çıkar',
