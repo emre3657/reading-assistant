@@ -268,7 +268,8 @@ class GuideScreen extends StatelessWidget {
         ],
       ],
       'Yalnız seçtiklerin atlanır; görünen metin değişmez. Dinleme sırasında '
-          'kaydedilen seçimler sonraki dinlemede uygulanır. Tespit bazılarını bulamayabilir.',
+          'kaydedilen seçimler sonraki dinlemede uygulanır. “Yeni”, henüz '
+          'karar verilmemiş adayları gösterir. Tespit bazılarını bulamayabilir.',
     ),
     (
       Icons.library_books_outlined,

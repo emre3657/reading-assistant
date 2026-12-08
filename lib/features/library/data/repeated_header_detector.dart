@@ -69,6 +69,32 @@ String pageNumberItemKey(HeaderOccurrence occurrence) =>
     'page-number-item:${occurrence.pageId}:${occurrence.range.start}:'
     '${occurrence.range.end}:${_stableHash(_normalizeHeader(occurrence.text))}';
 
+Set<String> undecidedExclusionKeys(
+  Iterable<HeaderCandidate> candidates,
+  Iterable<HeaderDecision> savedDecisions,
+) {
+  final saved = {for (final decision in savedDecisions) decision.key: decision};
+  final result = <String>{};
+  for (final candidate in candidates) {
+    final group = saved[candidate.decision.key];
+    if (candidate.decision.kind != 'page_number') {
+      if (group == null) result.add(candidate.decision.key);
+      continue;
+    }
+    final itemKeys = candidate.occurrences.map(pageNumberItemKey).toSet();
+    // Older group decisions predate per-number keys; newer false groups are
+    // only review markers and do not decide subsequently detected numbers.
+    final legacyGroup =
+        group != null &&
+        (group.excluded ||
+            RegExp(r'^page-number:(left|right):\d+$').hasMatch(group.key));
+    if (!legacyGroup) {
+      result.addAll(itemKeys.where((key) => !saved.containsKey(key)));
+    }
+  }
+  return result;
+}
+
 HeaderAnalysis analyzeRepeatedHeaders({
   required List<DocumentPage> pages,
   required List<HeaderDecision> savedDecisions,

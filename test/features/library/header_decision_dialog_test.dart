@@ -6,6 +6,62 @@ import 'package:reading_assistant/features/library/presentation/header_decision_
 import 'package:reading_assistant/features/listening/services/sentence_splitter.dart';
 
 void main() {
+  testWidgets('only headers without a saved decision are marked new', (
+    tester,
+  ) async {
+    HeaderCandidate header(String key, String label) => HeaderCandidate(
+      decision: HeaderDecision(
+        key: key,
+        kind: 'header',
+        label: label,
+        excluded: false,
+      ),
+      occurrences: const [],
+    );
+    final old = header('header:old', 'Eski başlık');
+    final fresh = header('header:new', 'Yeni başlık');
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HeaderDecisionDialog(
+            candidates: [old, fresh],
+            decisions: [old.decision],
+          ),
+        ),
+      ),
+    );
+    final oldTile = find.ancestor(
+      of: find.text('Eski başlık'),
+      matching: find.byType(CheckboxListTile),
+    );
+    final newTile = find.ancestor(
+      of: find.text('Yeni başlık'),
+      matching: find.byType(CheckboxListTile),
+    );
+    expect(
+      find.descendant(of: oldTile, matching: find.text('Yeni')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: newTile, matching: find.text('Yeni')),
+      findsOneWidget,
+    );
+    expect(tester.widget<CheckboxListTile>(oldTile).value, isFalse);
+    expect(tester.widget<CheckboxListTile>(newTile).value, isFalse);
+    expect(
+      tester.getSemantics(newTile).label,
+      contains('Yeni, henüz karar verilmedi'),
+    );
+    await tester.tap(find.text('Yeni başlık'));
+    await tester.pump();
+    expect(
+      find.descendant(of: newTile, matching: find.text('Yeni')),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
   testWidgets('separates header and number choices and leaves new ones off', (
     tester,
   ) async {
@@ -260,6 +316,100 @@ void main() {
       expect(master(tester), isTrue);
     });
 
+    testWidgets('unreviewed numbers are counted once and shown individually', (
+      tester,
+    ) async {
+      final candidate = numbers();
+      final occurrences = candidate.occurrences;
+      final decisions = [
+        candidate.decision,
+        for (final (index, occurrence) in occurrences.take(2).indexed)
+          HeaderDecision(
+            key: pageNumberItemKey(occurrence),
+            kind: 'page_number',
+            label: occurrence.text,
+            excluded: index == 1,
+          ),
+      ];
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HeaderDecisionDialog(
+              candidates: [candidate, candidate],
+              decisions: decisions,
+            ),
+          ),
+        ),
+      );
+      final review = find.byKey(const ValueKey('page-numbers-review'));
+      expect(
+        find.descendant(of: review, matching: find.text('1 yeni')),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(RegExp('1 yeni aday')), findsOneWidget);
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      final newItem = find.ancestor(
+        of: find.text('2. sayfa'),
+        matching: find.byType(CheckboxListTile),
+      );
+      final oldItem = find.ancestor(
+        of: find.text('3. sayfa'),
+        matching: find.byType(CheckboxListTile),
+      );
+      expect(
+        find.descendant(of: newItem, matching: find.text('Yeni')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: oldItem, matching: find.text('Yeni')),
+        findsNothing,
+      );
+      expect(tester.widget<CheckboxListTile>(newItem).value, isFalse);
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 yeni'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('older unselected group decision is not new', (tester) async {
+      final candidate = HeaderCandidate(
+        decision: const HeaderDecision(
+          key: 'page-number:left:2',
+          kind: 'page_number',
+          label: 'Eski grup',
+          excluded: false,
+        ),
+        occurrences: numbers().occurrences,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HeaderDecisionDialog(
+              candidates: [candidate],
+              decisions: [candidate.decision],
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('yeni'), findsNothing);
+      await openReview(tester);
+      expect(find.text('Yeni'), findsNothing);
+      expect(master(tester), isFalse);
+    });
+
+    testWidgets('a current group marker does not decide new number items', (
+      tester,
+    ) async {
+      final candidate = numbers();
+      await open(tester, decisions: [candidate.decision]);
+      expect(find.text('3 yeni'), findsOneWidget);
+      await openReview(tester);
+      expect(find.text('Yeni'), findsNWidgets(3));
+      expect(master(tester), isFalse);
+    });
+
     testWidgets('stays usable with large text', (tester) async {
       tester.view.physicalSize = const Size(400, 800);
       tester.view.devicePixelRatio = 1;
@@ -468,6 +618,30 @@ void main() {
       expect(find.text('1. sayfa'), findsNothing, reason: 'review is closed');
     });
 
+    testWidgets('footnote count excludes saved unselected decisions', (
+      tester,
+    ) async {
+      await open(tester, decisions: [candidates[0].decision]);
+      await show(tester);
+      final review = find.byKey(const ValueKey('footnotes-review'));
+      expect(
+        find.descendant(of: review, matching: find.text('2 yeni')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Bulunanları incele'));
+      await tester.pumpAndSettle();
+      final oldNote = find.ancestor(
+        of: find.text('7. Üçüncü sayfadaki not.'),
+        matching: find.byType(CheckboxListTile),
+      );
+      expect(
+        find.descendant(of: oldNote, matching: find.text('Yeni')),
+        findsNothing,
+      );
+      expect(find.text('Yeni'), findsNWidgets(2));
+      expect(master(tester), isFalse);
+    });
+
     testWidgets('lists notes in page order and selects them all at once', (
       tester,
     ) async {
@@ -563,6 +737,40 @@ void main() {
       await tester.tap(find.text('Vazgeç'));
       await tester.pumpAndSettle();
       expect(await result(), isNull);
+    });
+
+    testWidgets('saving only decides candidates presented in the dialog', (
+      tester,
+    ) async {
+      List<HeaderDecision>? saved;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                saved = await showDialog<List<HeaderDecision>>(
+                  context: context,
+                  builder: (_) => HeaderDecisionDialog(
+                    candidates: [candidates.first],
+                    decisions: const [],
+                  ),
+                );
+              },
+              child: const Text('Aç'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Aç'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(saved, hasLength(1));
+      expect(saved!.single.excluded, isFalse);
+      expect(undecidedExclusionKeys(candidates, saved!), {
+        candidates[1].decision.key,
+        candidates[2].decision.key,
+      });
     });
 
     testWidgets('stays usable with large text on a narrow screen', (

@@ -88,9 +88,55 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
       _values[candidate.decision.key] ??
       false;
 
+  Widget _newLabel(BuildContext context, int count, {bool showCount = false}) {
+    final theme = Theme.of(context);
+    final label = showCount ? '$count yeni' : 'Yeni';
+    return Semantics(
+      label: showCount
+          ? '$count yeni aday, henüz karar verilmedi'
+          : 'Yeni, henüz karar verilmedi',
+      child: ExcludeSemantics(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _labelWithNew(
+    BuildContext context,
+    String label,
+    int newCount, {
+    bool showCount = false,
+  }) => Wrap(
+    spacing: 8,
+    runSpacing: 4,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(label),
+      if (newCount > 0) _newLabel(context, newCount, showCount: showCount),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final numbers = _numbers;
+    final newKeys = undecidedExclusionKeys(widget.candidates, widget.decisions);
+    final newNumberCount = numbers
+        .where((item) => newKeys.contains(pageNumberItemKey(item.occurrence)))
+        .length;
     final selectedNumbers = numbers
         .where((item) => _numberSelected(item.candidate, item.occurrence))
         .length;
@@ -106,6 +152,11 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
         .toList();
     final headers = _headerCandidates;
     final footnotes = _footnotes;
+    final newFootnoteCount = footnotes
+        .map((candidate) => candidate.decision.key)
+        .where(newKeys.contains)
+        .toSet()
+        .length;
     final selectedFootnotes = footnotes
         .where((candidate) => _values[candidate.decision.key] ?? false)
         .length;
@@ -132,7 +183,11 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _values[candidate.decision.key] ?? false,
-                    title: Text(candidate.decision.label),
+                    title: _labelWithNew(
+                      context,
+                      candidate.decision.label,
+                      newKeys.contains(candidate.decision.key) ? 1 : 0,
+                    ),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -181,13 +236,24 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
                 ExpansionTile(
                   key: const ValueKey('page-numbers-review'),
                   tilePadding: EdgeInsets.zero,
-                  title: const Text('Bulunanları incele'),
+                  title: _labelWithNew(
+                    context,
+                    'Bulunanları incele',
+                    newNumberCount,
+                    showCount: true,
+                  ),
                   children: [
                     for (final item in numbers)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         value: _numberSelected(item.candidate, item.occurrence),
-                        title: Text('${item.occurrence.pageNumber}. sayfa'),
+                        title: _labelWithNew(
+                          context,
+                          '${item.occurrence.pageNumber}. sayfa',
+                          newKeys.contains(pageNumberItemKey(item.occurrence))
+                              ? 1
+                              : 0,
+                        ),
                         subtitle: Text(
                           'Algılanan numara: ${item.occurrence.text}',
                         ),
@@ -228,14 +294,21 @@ class _HeaderDecisionDialogState extends State<HeaderDecisionDialog> {
                 ExpansionTile(
                   key: const ValueKey('footnotes-review'),
                   tilePadding: EdgeInsets.zero,
-                  title: const Text('Bulunanları incele'),
+                  title: _labelWithNew(
+                    context,
+                    'Bulunanları incele',
+                    newFootnoteCount,
+                    showCount: true,
+                  ),
                   children: [
                     for (final candidate in footnotes)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         value: _values[candidate.decision.key] ?? false,
-                        title: Text(
+                        title: _labelWithNew(
+                          context,
                           '${candidate.occurrences.first.pageNumber}. sayfa',
+                          newKeys.contains(candidate.decision.key) ? 1 : 0,
                         ),
                         subtitle: Text(_footnoteText(candidate)),
                         onChanged: (value) => setState(

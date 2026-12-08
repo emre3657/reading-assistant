@@ -749,7 +749,7 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
         context: context,
         builder: (_) => HeaderDecisionDialog(
           candidates: analysis.candidates,
-          decisions: analysis.decisions,
+          decisions: saved,
           showUnverified: true,
         ),
       );
@@ -1368,23 +1368,10 @@ class _SavedDocumentScreenState extends State<SavedDocumentScreen>
             pages: pages,
             savedDecisions: savedDecisions,
           );
-          final savedByKey = {
-            for (final decision in savedDecisions) decision.key: decision,
-          };
-          for (final candidate in analysis.candidates) {
-            final group = savedByKey[candidate.decision.key];
-            if (candidate.decision.kind != 'page_number') {
-              if (group == null) unreviewedKeys.add(candidate.decision.key);
-            } else {
-              for (final occurrence in candidate.occurrences) {
-                final key = pageNumberItemKey(occurrence);
-                if (!savedByKey.containsKey(key) &&
-                    !(group?.excluded ?? false)) {
-                  unreviewedKeys.add(key);
-                }
-              }
-            }
-          }
+          unreviewedKeys = undecidedExclusionKeys(
+            analysis.candidates,
+            savedDecisions,
+          );
           DocumentPage? currentPage;
           for (final page in pages) {
             if (page.id == pageId && page.text == text) {

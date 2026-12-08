@@ -30,6 +30,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   Object? headerDecisionsError;
   Object? pagesError;
   Completer<void>? saveDecisionsGate;
+  Object? saveDecisionsError;
   List<HeaderDecision> decisions = [];
   int saveDecisionsCalls = 0;
   List<DocumentPage>? pagesOverride;
@@ -107,6 +108,7 @@ class FakeDocumentStore extends FakePreferencesStore with FakeReadingPositions {
   }) async {
     saveDecisionsCalls++;
     await saveDecisionsGate?.future;
+    if (saveDecisionsError != null) throw saveDecisionsError!;
     final byKey = {
       for (final decision in this.decisions) decision.key: decision,
     };
@@ -650,6 +652,108 @@ void main() {
   });
 
   group('reader exclusion management', () {
+    testWidgets('page list shows new labels until the choices are saved', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DocumentContentsScreen(
+            document: store.documents.first,
+            store: store,
+            speechService: FakeSpeechService(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> open() async {
+        await tester.tap(find.byTooltip('İçerik seçenekleri'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sesli okumada atlanacaklar'));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('4 yeni'), findsOneWidget);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(store.decisions.where((d) => d.kind == 'footnote'), hasLength(4));
+      expect(store.decisions.every((d) => !d.excluded), isTrue);
+      await open();
+      expect(find.text('4 yeni'), findsNothing);
+      expect(find.text('Yeni'), findsNothing);
+    });
+
+    testWidgets('new labels survive cancel and save failure until saved', (
+      tester,
+    ) async {
+      final page = realFootnotePage(10, id: 701, position: 0);
+      final candidates =
+          analyzeRepeatedHeaders(pages: [page], savedDecisions: const [])
+              .candidates
+              .where((candidate) => candidate.decision.kind == 'footnote')
+              .toList();
+      expect(candidates, hasLength(4));
+      final first = candidates.first.decision;
+      final store = FakeDocumentStore([_doc(text: page.text)])
+        ..pagesOverride = [page]
+        ..decisions = [
+          HeaderDecision(
+            key: first.key,
+            kind: first.kind,
+            label: first.label,
+            excluded: true,
+          ),
+          candidates[1].decision,
+        ];
+      final speech = FakeSpeechService();
+      await _show(tester, store, speech, pageId: 701, disableAnimations: true);
+      await _startReading(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('İncele'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 yeni'), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(store.decisions, hasLength(2));
+      expect(speech.isSpeaking, isTrue);
+      await _openExclusions(tester);
+      expect(find.text('2 yeni'), findsOneWidget);
+      store.saveDecisionsError = StateError('disk');
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sesli okuma seçimleri işlenemedi. Tekrar deneyebilirsin.'),
+        findsOneWidget,
+      );
+      expect(store.decisions, hasLength(2));
+      expect(store.decisions.first.excluded, isTrue);
+      expect(store.decisions[1].excluded, isFalse);
+      expect(speech.isSpeaking, isTrue);
+      await _openExclusions(tester);
+      expect(find.text('2 yeni'), findsOneWidget);
+      store.saveDecisionsError = null;
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(store.decisions, hasLength(4));
+      expect(
+        store.decisions.firstWhere((d) => d.key == first.key).excluded,
+        isTrue,
+      );
+      expect(
+        store.decisions
+            .firstWhere((d) => d.key == candidates[1].decision.key)
+            .excluded,
+        isFalse,
+      );
+      expect(speech.isSpeaking, isTrue);
+      await _openExclusions(tester);
+      expect(find.text('2 yeni'), findsNothing);
+      expect(find.text('Yeni'), findsNothing);
+    });
+
     testWidgets('candidate notice is removed when returning to the page list', (
       tester,
     ) async {

@@ -243,7 +243,7 @@ class _DocumentContentsScreenState extends State<DocumentContentsScreen> {
         context: context,
         builder: (_) => HeaderDecisionDialog(
           candidates: analysis.candidates,
-          decisions: analysis.decisions,
+          decisions: saved,
           showUnverified: true,
         ),
       );
