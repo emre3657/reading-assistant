@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// android/key.properties and the keystore are git-ignored.
+val uploadProps = Properties()
+val uploadPropsFile = rootProject.file("key.properties")
+if (uploadPropsFile.exists()) {
+    uploadPropsFile.inputStream().use { uploadProps.load(it) }
+}
+val hasUploadKey = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !uploadProps.getProperty(it).isNullOrBlank() } &&
+    rootProject.file(uploadProps.getProperty("storeFile", "")).isFile
 
 android {
     namespace = "com.emreekincidev.reading_assistant"
@@ -29,13 +41,40 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasUploadKey) {
+            create("upload") {
+                storeFile = rootProject.file(uploadProps.getProperty("storeFile"))
+                storePassword = uploadProps.getProperty("storePassword")
+                keyAlias = uploadProps.getProperty("keyAlias")
+                keyPassword = uploadProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasUploadKey) {
+                signingConfig = signingConfigs.getByName("upload")
+            }
             proguardFiles("proguard-rules.pro")
         }
+    }
+}
+
+// Release builds must never fall back to the debug key.
+gradle.taskGraph.whenReady {
+    val buildsRelease = allTasks.any {
+        it.project == project && it.name.contains("Release", ignoreCase = true) &&
+            (it.name.startsWith("assemble") || it.name.startsWith("bundle") ||
+                it.name.startsWith("package") || it.name.startsWith("sign"))
+    }
+    if (buildsRelease && !hasUploadKey) {
+        throw GradleException(
+            "Release signing is not configured. Create android/key.properties with " +
+                "storeFile, storePassword, keyAlias and keyPassword (storeFile is relative " +
+                "to the android/ folder and the file must exist). Details: README.md."
+        )
     }
 }
 

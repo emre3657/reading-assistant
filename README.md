@@ -113,10 +113,23 @@ flutter run
 
 Uygulama ikonlarını `assets/branding/app_icon.png` kaynağından yeniden üretmek için `dart run tool/generate_app_icons.dart` çalıştırın. Android adaptive ikonunun arka plan rengi `android/app/src/main/res/values/ic_launcher_background.xml` dosyasındadır.
 
-Android release APK:
+Android release imzalama: Release derlemeleri `android/key.properties` içindeki upload key ile imzalanır; dosya veya keystore yoksa derleme açıklayıcı bir hatayla durur (debug anahtarına dönülmez). `key.properties` ve `*.jks` Git dışındadır; yedeğini güvenli bir yerde tutun.
+
+```powershell
+keytool -genkeypair -v -storetype JKS -keysize 2048 -validity 10000 -alias upload -keystore android\app\upload-keystore.jks
+```
+
+`android/key.properties`:
+
+```properties
+storeFile=app/upload-keystore.jks
+storePassword=...
+keyAlias=upload
+keyPassword=...
+```
 
 ```bash
-flutter build apk --release
+flutter build appbundle --release
 ```
 
 Temel bağımlılıklar: `material_ui`, `image_picker`, `google_mlkit_text_recognition`, `image`, `flutter_tts`, `sqflite`, `file_picker` ve `path_provider`. Sürümler için [pubspec.yaml](pubspec.yaml) ve [pubspec.lock](pubspec.lock) dosyalarına bakın.
