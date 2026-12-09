@@ -262,6 +262,7 @@ class _VoiceSettingsState extends State<_VoiceSettings>
     with WidgetsBindingObserver {
   List<SpeechVoice>? _voices;
   bool _loading = true;
+  bool _expanded = false;
   String? _message;
   int _loadToken = 0;
 
@@ -379,6 +380,19 @@ class _VoiceSettingsState extends State<_VoiceSettings>
     for (final label in labels) {
       labelCounts[label] = (labelCounts[label] ?? 0) + 1;
     }
+    final displayLabels = [
+      for (var i = 0; i < labels.length; i++)
+        labelCounts[labels[i]]! > 1 ? '${labels[i]} (${i + 1})' : labels[i],
+    ];
+    final selected = widget.preferences.deviceVoice;
+    final selectedIndex = voices.indexWhere((voice) => voice.key == selected);
+    final summary = selected == null
+        ? 'Sistem varsayılanı'
+        : selectedIndex >= 0
+        ? displayLabels[selectedIndex]
+        : _loading
+        ? 'Ses bilgisi yükleniyor'
+        : 'Ses bilgisi kullanılamıyor';
     Widget choice(String label, String? key) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -403,42 +417,53 @@ class _VoiceSettingsState extends State<_VoiceSettings>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Ses', style: Theme.of(context).textTheme.titleSmall),
-        if (listening.isActive)
-          const Text('Örnek dinlemek için önce okumayı durdur.'),
-        if (_loading)
-          const LinearProgressIndicator()
-        else ...[
-          RadioGroup<String>(
-            groupValue: widget.preferences.deviceVoice ?? '',
-            onChanged: (key) {
-              if (key != null) {
-                widget.preferences.setDeviceVoice(key.isEmpty ? null : key);
-              }
-            },
-            child: Column(
-              children: [
-                choice('Sistem varsayılanı', null),
-                for (var i = 0; i < voices.length; i++)
-                  choice(
-                    labelCounts[labels[i]]! > 1
-                        ? '${labels[i]} (${i + 1})'
-                        : labels[i],
-                    voices[i].key,
-                  ),
-              ],
+        Semantics(
+          key: const ValueKey('voice-settings'),
+          button: true,
+          expanded: _expanded,
+          label: 'Ses, seçili: $summary',
+          onTap: () => setState(() => _expanded = !_expanded),
+          excludeSemantics: true,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Ses', style: Theme.of(context).textTheme.titleSmall),
+            subtitle: Text(summary),
+            trailing: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+        ),
+        if (_expanded) ...[
+          if (listening.isActive)
+            const Text('Örnek dinlemek için önce okumayı durdur.'),
+          if (_loading)
+            const LinearProgressIndicator()
+          else ...[
+            RadioGroup<String>(
+              groupValue: widget.preferences.deviceVoice ?? '',
+              onChanged: (key) {
+                if (key != null) {
+                  widget.preferences.setDeviceVoice(key.isEmpty ? null : key);
+                }
+              },
+              child: Column(
+                children: [
+                  choice('Sistem varsayılanı', null),
+                  for (var i = 0; i < voices.length; i++)
+                    choice(displayLabels[i], voices[i].key),
+                ],
+              ),
             ),
-          ),
-          if (_voices != null && voices.isEmpty)
-            const Text('Cihazda seçilebilecek Türkçe ses bulunamadı.'),
-          if (_voices == null)
-            TextButton(onPressed: _load, child: const Text('Tekrar dene')),
+            if (_voices != null && voices.isEmpty)
+              const Text('Cihazda seçilebilecek Türkçe ses bulunamadı.'),
+            if (_voices == null)
+              TextButton(onPressed: _load, child: const Text('Tekrar dene')),
+          ],
+          if (listening.isPreviewing)
+            TextButton(
+              onPressed: _stopPreview,
+              child: const Text('Önizlemeyi durdur'),
+            ),
         ],
-        if (listening.isPreviewing)
-          TextButton(
-            onPressed: _stopPreview,
-            child: const Text('Önizlemeyi durdur'),
-          ),
         if (_message != null) Text(_message!),
       ],
     );

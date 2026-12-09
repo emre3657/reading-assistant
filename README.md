@@ -40,7 +40,7 @@ Metinler cihazın TTS motoruyla Türkçe seslendirilir.
 - Kayıtlı sayfada bir cümleye dokunup “Buradan oku” ile okumaya o cümleden başlama.
 - İsteğe bağlı olarak okunan cümleyi otomatik takip etme; elle kaydırınca takip duraklatılır.
 - 0.75×, 0.8×, 0.9×, 1×, 1.25× ve 1.5× hız seçenekleri.
-- “Görünüm ve sesli okuma” içinden cihazdaki Türkçe sesler seçilip örnekleri dinlenebilir. Örnek dinlemek için aktif veya duraklatılmış okuma durdurulmalıdır; ses değişikliği sonraki okumada uygulanır.
+- “Görünüm ve sesli okuma” içindeki “Ses” bölümü açılarak cihazdaki Türkçe sesler seçilip örnekleri dinlenebilir. Örnek dinlemek için aktif veya duraklatılmış okuma durdurulmalıdır; ses değişikliği sonraki okumada uygulanır.
 - İlk ekran, sayfa ekleme ve kayıtlı sayfa okuma/düzenleme metinleri için yazı boyutu, hizalama ve satır aralığı seçenekleri.
 - Metin ekranlarında altta kompakt dinleme kontrolleri bulunur; durdurma ve başa dönme “Diğer seçenekler” menüsündedir. Ana ekranda hız ve görünüm ayarları, üstteki “Diğer seçenekler” menüsündeki “Görünüm ve sesli okuma” üzerinden açılır.
 

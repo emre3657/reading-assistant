@@ -42,7 +42,90 @@ Future<void> showSettings(
   await tester.pumpAndSettle();
 }
 
+Future<void> expandVoices(WidgetTester tester) async {
+  final tile = find.byKey(const ValueKey('voice-settings'));
+  await tester.ensureVisible(tile);
+  await tester.tap(tile);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'voice section starts closed, summarizes selection and stays open',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final store = FakePreferencesStore();
+      final prefs = ReadingPreferences(store: store);
+      await prefs.load();
+      const selected = SpeechVoice(
+        name: 'voice',
+        locale: 'tr-TR',
+        platform: 'android',
+        engine: 'engine',
+        quality: 'high',
+      );
+      final speech = FakeSpeechService()..voices = [selected];
+      final controller = ListeningController(speechService: speech);
+      await showSettings(tester, prefs, controller);
+      expect(find.text('Sistem varsayılanı'), findsOneWidget);
+      expect(find.text('Örneği dinle'), findsNothing);
+      await tester.ensureVisible(find.byKey(const ValueKey('voice-settings')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('voice-settings'))),
+        matchesSemantics(
+          label: 'Ses, seçili: Sistem varsayılanı',
+          isButton: true,
+          hasTapAction: true,
+          hasExpandedState: true,
+          isExpanded: false,
+        ),
+      );
+      await expandVoices(tester);
+      expect(find.text('Örneği dinle'), findsNWidgets(2));
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('voice-settings'))),
+        matchesSemantics(
+          label: 'Ses, seçili: Sistem varsayılanı',
+          isButton: true,
+          hasTapAction: true,
+          hasExpandedState: true,
+          isExpanded: true,
+        ),
+      );
+      await tester.ensureVisible(find.text('Türkçe ses 1 · yüksek kalite'));
+      await tester.tap(find.text('Türkçe ses 1 · yüksek kalite'));
+      await tester.pumpAndSettle();
+      expect(find.text('Türkçe ses 1 · yüksek kalite'), findsNWidgets(2));
+      expect(find.text('Örneği dinle'), findsNWidgets(2));
+      await prefs.pendingWrites;
+      expect(store.deviceVoice, selected.key);
+      await expandVoices(tester);
+      expect(find.text('Türkçe ses 1 · yüksek kalite'), findsOneWidget);
+      expect(find.text('Örneği dinle'), findsNothing);
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('voice-settings'))),
+        matchesSemantics(
+          label: 'Ses, seçili: Türkçe ses 1 · yüksek kalite',
+          isButton: true,
+          hasTapAction: true,
+          hasExpandedState: true,
+          isExpanded: false,
+        ),
+      );
+      expect(speech.spoken, isEmpty);
+      await tester.tap(find.text('Kapat'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ayarlar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Türkçe ses 1 · yüksek kalite'), findsOneWidget);
+      expect(find.text('Örneği dinle'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      semantics.dispose();
+    },
+  );
+
   testWidgets('closing waits for an in-flight preview before returning', (
     tester,
   ) async {
@@ -53,6 +136,7 @@ void main() {
       ..prepareGate = Completer<void>();
     final controller = ListeningController(speechService: speech);
     await showSettings(tester, prefs, controller);
+    await expandVoices(tester);
     final sample = find.text('Örneği dinle').last;
     await tester.ensureVisible(sample);
     await tester.tap(sample);
@@ -76,12 +160,23 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final prefs = ReadingPreferences(store: FakePreferencesStore());
+    const longVoice = SpeechVoice(
+      name: 'Çok uzun ve açıklayıcı Türkçe ses adı olan örnek konuşma sesi',
+      locale: 'tr-TR',
+      platform: 'iOS',
+      engine: 'ios',
+      identifier: 'long',
+    );
+    final prefs = ReadingPreferences(
+      store: FakePreferencesStore()..deviceVoice = longVoice.key,
+    );
     await prefs.load();
-    final speech = FakeSpeechService()..voices = [voice];
+    final speech = FakeSpeechService()..voices = [longVoice];
     final controller = ListeningController(speechService: speech);
     await showSettings(tester, prefs, controller);
-    await tester.ensureVisible(find.text('Türkçe ses 1'));
+    expect(find.text(longVoice.name), findsOneWidget);
+    await expandVoices(tester);
+    await tester.ensureVisible(find.text(longVoice.name).last);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -112,6 +207,7 @@ void main() {
       ];
     final controller = ListeningController(speechService: speech);
     await showSettings(tester, prefs, controller);
+    await expandVoices(tester);
     expect(find.text('Aylin (1)'), findsOneWidget);
     expect(find.text('Aylin (2)'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -128,6 +224,7 @@ void main() {
       ..prepareError = StateError('engine');
     final controller = ListeningController(speechService: speech);
     await showSettings(tester, prefs, controller);
+    await expandVoices(tester);
     await tester.ensureVisible(find.text('Türkçe ses 1'));
     await tester.tap(find.text('Türkçe ses 1'));
     await tester.pumpAndSettle();
@@ -156,6 +253,7 @@ void main() {
       selectedVoice: () => prefs.deviceVoice,
     );
     await showSettings(tester, prefs, controller);
+    await expandVoices(tester);
     await tester.ensureVisible(find.text('Türkçe ses 1'));
     await tester.tap(find.text('Türkçe ses 1'));
     await tester.pumpAndSettle();
@@ -168,6 +266,11 @@ void main() {
     expect(speech.preparedVoices, [voice.key]);
     expect(speech.spoken, [ListeningController.voiceSample]);
     expect(controller.currentSentence, 0);
+    await expandVoices(tester);
+    expect(speech.stopCalls, 0);
+    expect(controller.isPreviewing, isTrue);
+    await expandVoices(tester);
+    expect(find.text('Önizlemeyi durdur'), findsOneWidget);
     speech.finishCurrent();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Kapat'));
@@ -175,6 +278,7 @@ void main() {
     final reading = controller.start('Bir.');
     await tester.pump();
     await showSettings(tester, prefs, controller);
+    await expandVoices(tester);
     expect(
       find.text('Örnek dinlemek için önce okumayı durdur.'),
       findsOneWidget,
@@ -205,6 +309,7 @@ void main() {
       );
       expect(prefs.deviceVoice, voice.key);
       speech.voicesError = null;
+      await expandVoices(tester);
       await tester.ensureVisible(find.text('Tekrar dene'));
       await tester.tap(find.text('Tekrar dene'));
       await tester.pumpAndSettle();
