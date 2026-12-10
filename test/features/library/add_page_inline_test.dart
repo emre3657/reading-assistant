@@ -182,6 +182,8 @@ void main() {
 
   testWidgets('offers gallery and manual entry in one screen', (tester) async {
     await _open(tester, _Store(), _Ocr());
+    expect(find.byIcon(Icons.library_add_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.note_add_outlined), findsNothing);
     expect(find.text('Galeriden görsel seç'), findsOneWidget);
     expect(find.text('Fotoğraf çek'), findsOneWidget);
     expect(find.text('Metin yaz veya yapıştır'), findsOneWidget);

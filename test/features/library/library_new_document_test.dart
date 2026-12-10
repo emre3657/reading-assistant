@@ -94,6 +94,16 @@ void main() {
     expect(find.text('Yeni kayıt'), findsOneWidget);
   });
 
+  testWidgets('new record opens with the new record empty state', (
+    tester,
+  ) async {
+    await _pumpLibrary(tester, _Store());
+    await tester.tap(_fab);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.note_add_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.library_add_outlined), findsNothing);
+  });
+
   testWidgets('hides the button in selection mode', (tester) async {
     final store = _Store()..documents.add(_document(1, DocumentCategory.note));
     await _pumpLibrary(tester, store);

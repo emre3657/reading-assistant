@@ -1773,7 +1773,15 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                           },
                         )
                       else
-                        const _EmptyState(),
+                        _EmptyState(
+                          kind: _addingPage
+                              ? _EmptyStateKind.addPage
+                              : isHome
+                              ? (_creating
+                                    ? _EmptyStateKind.newRecord
+                                    : _EmptyStateKind.home)
+                              : _EmptyStateKind.other,
+                        ),
                       if (errorMessage != null) ...[
                         const SizedBox(height: 16),
                         Semantics(
@@ -2304,17 +2312,83 @@ class _AnimatedPanel extends StatelessWidget {
   }
 }
 
+enum _EmptyStateKind { home, newRecord, addPage, other }
+
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({required this.kind});
+
+  final _EmptyStateKind kind;
 
   @override
   Widget build(BuildContext context) {
+    if (kind != _EmptyStateKind.other) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            _EmptyStateIcon(kind: kind),
+            const SizedBox(height: 4),
+            Text(
+              kind == _EmptyStateKind.home
+                  ? 'Bir sayfayı tara veya metin ekle, sonra sesli dinle.'
+                  : kind == _EmptyStateKind.newRecord
+                  ? 'Yeni bir kayıt için ilk sayfanı oluştur.'
+                  : 'Eklemek istediğin sayfayı tara veya metnini ekle.',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
     return const Padding(
       padding: EdgeInsets.symmetric(vertical: 32),
       child: Text(
         'Görselden metin çıkarabilir '
         'ya da kendin yazıp yapıştırabilirsin.',
         textAlign: TextAlign.center,
+      ),
+    );
+  }
+}
+
+class _EmptyStateIcon extends StatelessWidget {
+  const _EmptyStateIcon({required this.kind});
+
+  final _EmptyStateKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final icon = switch (kind) {
+      _EmptyStateKind.home => Icons.description_outlined,
+      _EmptyStateKind.newRecord => Icons.note_add_outlined,
+      _EmptyStateKind.addPage => Icons.library_add_outlined,
+      _EmptyStateKind.other => throw StateError('No icon for this empty state'),
+    };
+    return ExcludeSemantics(
+      child: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: colors.primaryContainer,
+          shape: BoxShape.circle,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Icon(icon, size: 25, color: colors.onPrimaryContainer),
+            if (kind == _EmptyStateKind.home)
+              Positioned(
+                right: 6,
+                bottom: 8,
+                child: Icon(
+                  Icons.volume_up,
+                  size: 14,
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

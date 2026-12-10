@@ -1,13 +1,18 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/app.dart';
+import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
 import 'package:reading_assistant/features/image_import/presentation/widgets/image_preview.dart';
+import 'package:reading_assistant/features/listening/presentation/reading_preferences.dart';
+import 'package:reading_assistant/theme/app_theme.dart';
 
 import 'test_doubles.dart';
 import '../listening/fake_preferences_store.dart';
+import '../listening/fake_speech_service.dart';
 
 const _selectLabel = 'Galeriden görsel seç';
 const _changeLabel = 'Görseli değiştir';
@@ -34,6 +39,169 @@ Future<void> _pumpApp(
 }
 
 void main() {
+  for (final (create, expectedIcon, descriptionText) in [
+    (
+      true,
+      Icons.note_add_outlined,
+      'Yeni bir kayıt oluşturmak için bir sayfa tara veya metin ekle.',
+    ),
+    (
+      false,
+      Icons.library_add_outlined,
+      'Bu kayda eklemek istediğin sayfayı tara veya metnini ekle.',
+    ),
+  ]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${create ? 'new record' : 'add page'} empty state in $brightness',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 568);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final semantics = tester.ensureSemantics();
+          final preferences = ReadingPreferences(store: FakePreferencesStore());
+          await tester.pumpWidget(
+            ReadingPreferencesScope(
+              preferences: preferences,
+              child: MaterialApp(
+                theme: appTheme(AppPalette.turquoise, brightness),
+                home: ImageImportScreen(
+                  pickerService: FakeImagePickerService(),
+                  speechService: FakeSpeechService(),
+                  createFromLibrary: create,
+                  onSavePage: create ? null : (_) async {},
+                  pageDocumentTitle: create ? null : 'Kitap',
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final icon = find.byIcon(expectedIcon);
+          final description = find.text(descriptionText);
+          expect(icon, findsOneWidget);
+          expect(description, findsOneWidget);
+          expect(tester.widget<Text>(description).textAlign, TextAlign.center);
+          expect(
+            tester.renderObject<RenderParagraph>(description).didExceedMaxLines,
+            isFalse,
+          );
+          expect(tester.getSemantics(description).label, descriptionText);
+          expect(
+            find.ancestor(of: icon, matching: find.byType(ExcludeSemantics)),
+            findsOneWidget,
+          );
+          final circle = find.ancestor(
+            of: icon,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Container &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration! as BoxDecoration).shape ==
+                      BoxShape.circle,
+            ),
+          );
+          final colors = Theme.of(tester.element(icon)).colorScheme;
+          expect(tester.getSize(circle), const Size(48, 48));
+          expect(
+            (tester.widget<Container>(circle).decoration! as BoxDecoration)
+                .color,
+            colors.primaryContainer,
+          );
+          expect(tester.widget<Icon>(icon).color, colors.onPrimaryContainer);
+          expect(
+            tester.getTopLeft(description).dy - tester.getBottomLeft(circle).dy,
+            4,
+          );
+          for (final label in [
+            'Galeriden görsel seç',
+            'Fotoğraf çek',
+            'Belge tara',
+            'Metin yaz veya yapıştır',
+          ]) {
+            final button = find.text(label);
+            await tester.ensureVisible(button);
+            await tester.pumpAndSettle();
+            expect(button.hitTestable(), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull);
+          semantics.dispose();
+          await tester.pumpWidget(const SizedBox.shrink());
+          preferences.dispose();
+        },
+      );
+    }
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('home welcome fits large text in $brightness', (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final semantics = tester.ensureSemantics();
+
+      await _pumpApp(tester, FakeImagePickerService());
+      await tester.pumpAndSettle();
+      final description = find.text(
+        'Bir sayfayı tara veya metin ekle, sonra sesli dinle.',
+      );
+      final icon = find.byIcon(Icons.description_outlined);
+      expect(description, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(description).didExceedMaxLines,
+        isFalse,
+      );
+      expect(tester.getSemantics(description).label, contains('sesli dinle'));
+      expect(
+        find.ancestor(of: icon, matching: find.byType(ExcludeSemantics)),
+        findsOneWidget,
+      );
+      final colors = Theme.of(tester.element(icon)).colorScheme;
+      expect(tester.widget<Icon>(icon).color, colors.onPrimaryContainer);
+      final circle = tester.widget<Container>(
+        find.ancestor(
+          of: icon,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Container &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration! as BoxDecoration).shape == BoxShape.circle,
+          ),
+        ),
+      );
+      expect(
+        (circle.decoration! as BoxDecoration).color,
+        colors.primaryContainer,
+      );
+
+      final buttons = [
+        'Galeriden görsel seç',
+        'Fotoğraf çek',
+        'Belge tara',
+        'Metin yaz veya yapıştır',
+      ];
+      var previousY = tester.getTopLeft(description).dy;
+      for (final label in buttons) {
+        final button = find.text(label);
+        final y = tester.getTopLeft(button).dy;
+        expect(y, greaterThan(previousY));
+        previousY = y;
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        expect(button.hitTestable(), findsOneWidget);
+        previousY = tester.getTopLeft(button).dy;
+      }
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+  }
+
   testWidgets('shows empty state with select button', (tester) async {
     await _pumpApp(tester, FakeImagePickerService());
 
