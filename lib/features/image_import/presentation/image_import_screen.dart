@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../theme/theme_settings_dialog.dart';
 import '../../guide/guide_screen.dart';
@@ -38,6 +39,11 @@ import 'widgets/image_preview.dart';
 
 export 'image_import_controller.dart'
     show PreviewImageBuilder, fileImageProvider;
+
+const _externalLinks = {
+  'support': 'https://emreekincidev.com/okuma-asistani/destek',
+  'privacy': 'https://emreekincidev.com/okuma-asistani/gizlilik',
+};
 
 /// UI and dialogs of the image import flow. Controllers own processing state.
 class ImageImportScreen extends StatefulWidget {
@@ -110,6 +116,24 @@ class ImageImportScreen extends StatefulWidget {
 
 class _ImageImportScreenState extends State<ImageImportScreen>
     with WidgetsBindingObserver {
+  Future<void> _openExternalLink(String url) async {
+    try {
+      if (await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on PlatformException {
+      // The platform could not open the link.
+    } on MissingPluginException {
+      // The platform launcher is unavailable.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Bağlantı açılamadı.')));
+  }
+
   late final ImageImportController _controller;
   late final ListeningController _listening;
   ReadingPreferences? _preferences;
@@ -1640,6 +1664,8 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                       ),
                     ),
                   );
+                } else if (_externalLinks.containsKey(value)) {
+                  unawaited(_openExternalLink(_externalLinks[value]!));
                 }
               },
               itemBuilder: (_) => [
@@ -1661,6 +1687,16 @@ class _ImageImportScreenState extends State<ImageImportScreen>
                   value: 'backup',
                   enabled: !controller.isBusy,
                   child: const Text('Yedekle ve geri yükle'),
+                ),
+                PopupMenuItem(
+                  value: 'support',
+                  enabled: !controller.isBusy,
+                  child: const Text('Destek'),
+                ),
+                PopupMenuItem(
+                  value: 'privacy',
+                  enabled: !controller.isBusy,
+                  child: const Text('Gizlilik Politikası'),
                 ),
               ],
             ),

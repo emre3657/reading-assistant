@@ -10,6 +10,8 @@ Uygulama açılırken platform açılış ekranı gösterilir. İlk açılışta
 
 Yeni kurulumlarda atlanabilir üç adımlı kısa tanıtım gösterilir. Ana menüdeki “Kullanım rehberi”nden konulara göz atabilir veya tanıtımı tekrar açabilirsin. Tanıtım durumu bu kuruluma aittir ve yedeğe alınmaz.
 
+Ana menüdeki “Destek” ve “Gizlilik Politikası” bağlantıları harici tarayıcıda açılır ve internet bağlantısı gerektirir.
+
 ### Metin oluşturma ve OCR
 
 - Galeriden görsel seçme, önizleme, değiştirme ve kaldırma.

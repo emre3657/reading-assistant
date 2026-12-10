@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:reading_assistant/features/image_import/presentation/image_import_screen.dart';
@@ -68,6 +69,104 @@ Future<void> _createText(WidgetTester tester) async {
 }
 
 void main() {
+  const launcherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+
+  for (final entry in {
+    'Destek': 'https://emreekincidev.com/okuma-asistani/destek',
+    'Gizlilik Politikası': 'https://emreekincidev.com/okuma-asistani/gizlilik',
+  }.entries) {
+    testWidgets('${entry.key} opens externally', (tester) async {
+      MethodCall? launchCall;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcherChannel,
+        (call) async {
+          launchCall = call;
+          return true;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          launcherChannel,
+          null,
+        ),
+      );
+      final preferences = ReadingPreferences(store: FakePreferencesStore());
+      await tester.pumpWidget(_app(preferences, _import(FakeSpeechService())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Diğer seçenekler'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(entry.key));
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+
+      expect(launchCall?.method, 'launch');
+      expect(launchCall?.arguments['url'], entry.value);
+      expect(launchCall?.arguments['useWebView'], isFalse);
+      expect(launchCall?.arguments['useSafariVC'], isFalse);
+      expect(find.text('Bağlantı açılamadı.'), findsNothing);
+    });
+  }
+
+  for (final throwsException in [false, true]) {
+    testWidgets(
+      'failed external launch shows error (exception: $throwsException)',
+      (tester) async {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          launcherChannel,
+          (call) async {
+            if (throwsException) throw PlatformException(code: 'launch_failed');
+            return false;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            launcherChannel,
+            null,
+          ),
+        );
+        final preferences = ReadingPreferences(store: FakePreferencesStore());
+        await tester.pumpWidget(
+          _app(preferences, _import(FakeSpeechService())),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Diğer seçenekler'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Destek'));
+        await tester.tap(find.text('Destek'));
+        await tester.pumpAndSettle();
+        expect(find.text('Bağlantı açılamadı.'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('a late launch failure does not use a disposed screen', (
+    tester,
+  ) async {
+    final launchResult = Completer<bool>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      launcherChannel,
+      (_) => launchResult.future,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcherChannel,
+        null,
+      ),
+    );
+    final preferences = ReadingPreferences(store: FakePreferencesStore());
+    await tester.pumpWidget(_app(preferences, _import(FakeSpeechService())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Diğer seçenekler'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Destek'));
+    await tester.tap(find.text('Destek'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    launchResult.complete(false);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('short landscape keeps the home text area usable', (
     tester,
   ) async {
@@ -153,6 +252,8 @@ void main() {
       'Tema',
       'Kullanım rehberi',
       'Yedekle ve geri yükle',
+      'Destek',
+      'Gizlilik Politikası',
     ]) {
       await tester.ensureVisible(find.text(label));
       await tester.pumpAndSettle();
@@ -212,7 +313,13 @@ void main() {
     await tester.tap(find.byTooltip('Diğer seçenekler'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    for (final label in ['Tema', 'Kullanım rehberi', 'Yedekle ve geri yükle']) {
+    for (final label in [
+      'Tema',
+      'Kullanım rehberi',
+      'Yedekle ve geri yükle',
+      'Destek',
+      'Gizlilik Politikası',
+    ]) {
       final item = tester.widget<PopupMenuItem<String>>(
         find.ancestor(
           of: find.text(label),
